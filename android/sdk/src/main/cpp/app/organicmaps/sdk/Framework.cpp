@@ -907,6 +907,46 @@ JNIEXPORT jint Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesAreaOp
   return static_cast<jint>(frm()->GetBackgroundTilesAreaOpacity());
 }
 
+// Maximum source zoom of the tiles server (deeper zooms upscale it).
+JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeSetBackgroundTilesMaxZoom(JNIEnv *, jclass, jint maxZoom)
+{
+  frm()->SetBackgroundTilesMaxZoom(static_cast<uint32_t>(maxZoom));
+}
+
+JNIEXPORT jint Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesMaxZoom(JNIEnv *, jclass)
+{
+  return static_cast<jint>(frm()->GetBackgroundTilesMaxZoom());
+}
+
+// Offline prefetch of the area shown on the map.
+JNIEXPORT jlong Java_app_organicmaps_sdk_Framework_nativeCountBackgroundTilesForPrefetch(JNIEnv *, jclass)
+{
+  return static_cast<jlong>(frm()->CountBackgroundTilesForPrefetch());
+}
+
+JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeStartBackgroundTilesPrefetch(JNIEnv *, jclass)
+{
+  return static_cast<jboolean>(frm()->StartBackgroundTilesPrefetch());
+}
+
+JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeCancelBackgroundTilesPrefetch(JNIEnv *, jclass)
+{
+  frm()->CancelBackgroundTilesPrefetch();
+}
+
+// Returns {state, total, done, failed, bytes}; state: 0 idle, 1 running, 2 finished, 3 cancelled, 4 cache full.
+JNIEXPORT jlongArray Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesPrefetchProgress(JNIEnv * env, jclass)
+{
+  auto const p = frm()->GetBackgroundTilesPrefetchProgress();
+  jlong const values[] = {static_cast<jlong>(p.m_state), static_cast<jlong>(p.m_total), static_cast<jlong>(p.m_done),
+                          static_cast<jlong>(p.m_failed), static_cast<jlong>(p.m_bytes)};
+  jsize const count = static_cast<jsize>(std::size(values));
+  jlongArray result = env->NewLongArray(count);
+  if (result != nullptr)
+    env->SetLongArrayRegion(result, 0, count, values);
+  return result;
+}
+
 JNIEXPORT jstring Java_app_organicmaps_sdk_Framework_nativeGetParsedBackUrl(JNIEnv * env, jclass)
 {
   std::string const & backUrl = frm()->GetParsedBackUrl();

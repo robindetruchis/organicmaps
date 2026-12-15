@@ -227,6 +227,30 @@
     <string name="pref_bg_tiles_opacity_title">Area objects opacity</string>
     <!-- Settings «Satellite Imagery»: legal note that the user is responsible for the custom tile source they configure -->
     <string name="pref_bg_tiles_disclaimer">Custom tile sources are provided by you. Use only services you are allowed to access. You are responsible for attribution, license terms, API keys, quotas, and usage limits.</string>
+    <!-- Settings «Satellite Imagery»: maximum zoom requested from the tile server (deeper map zooms upscale it) -->
+    <string name="pref_bg_tiles_max_zoom_title">Maximum tile zoom</string>
+    <!-- Settings «Satellite Imagery»: title of the offline download section -->
+    <string name="pref_bg_tiles_prefetch_title">Offline</string>
+    <!-- Settings «Satellite Imagery»: explains the offline download of the area shown on the map -->
+    <string name="pref_bg_tiles_prefetch_summary">Downloads the tiles of the area shown on the map, from zoom 6 to the maximum tile zoom, so it displays without network. The download stops when the cache size is reached.</string>
+    <!-- Settings «Satellite Imagery»: button that starts the offline download -->
+    <string name="pref_bg_tiles_prefetch_start">Download the displayed area</string>
+    <!-- Settings «Satellite Imagery»: button that stops the running offline download -->
+    <string name="pref_bg_tiles_prefetch_cancel">Cancel the download</string>
+    <!-- Settings «Satellite Imagery»: confirmation before the download; %1$d tiles, zooms 6 to %2$d -->
+    <string name="pref_bg_tiles_prefetch_confirm">%1$d tiles to download (zooms 6 to %2$d). Continue?</string>
+    <!-- Settings «Satellite Imagery»: the area holds more tiles than allowed; %1$d tiles, %2$d maximum -->
+    <string name="pref_bg_tiles_prefetch_too_many">%1$d tiles: the area is too large (maximum %2$d). Zoom in on the map or lower the maximum tile zoom.</string>
+    <!-- Settings «Satellite Imagery»: the download cannot start (layer off, no URL, or nothing to fetch) -->
+    <string name="pref_bg_tiles_prefetch_unavailable">Cannot start: enable the layer with a valid URL and open the map on the area first.</string>
+    <!-- Settings «Satellite Imagery»: download progress; %1$d done, %2$d total, %3$s size, %4$d failed -->
+    <string name="pref_bg_tiles_prefetch_progress">%1$d / %2$d tiles, %3$s, %4$d failed</string>
+    <!-- Settings «Satellite Imagery»: download finished; %1$d tiles, %2$s size, %3$d failed -->
+    <string name="pref_bg_tiles_prefetch_done">Done: %1$d tiles, %2$s downloaded, %3$d failed</string>
+    <!-- Settings «Satellite Imagery»: download cancelled; %1$d done, %2$d total -->
+    <string name="pref_bg_tiles_prefetch_cancelled">Cancelled after %1$d / %2$d tiles</string>
+    <!-- Settings «Satellite Imagery»: download stopped because the cache is full; %1$d done, %2$d total -->
+    <string name="pref_bg_tiles_prefetch_cache_full">Stopped, cache full after %1$d / %2$d tiles. Increase the cache size or download a smaller area.</string>
     <!-- Settings «Route» category: «Tts enabled» title -->
     <string name="pref_tts_enable_title">Voice Instructions</string>
     <!-- Settings «Route» category: «Tts announce street names» title -->

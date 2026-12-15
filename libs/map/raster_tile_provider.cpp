@@ -16,12 +16,43 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
+#include <future>
+#include <memory>
 #include <string_view>
 #include <vector>
 
 namespace
 {
 double constexpr kRequestTimeoutSec = 10.0;
+
+// Prefetch: parallel downloads (a few, to stay polite with the tile server), how often a waiting
+// worker checks the cancel flag, and a safety deadline on top of the transport timeout.
+size_t constexpr kPrefetchThreads = 4;
+auto constexpr kPrefetchPollPeriod = std::chrono::milliseconds(100);
+auto constexpr kPrefetchRequestDeadline = std::chrono::seconds(static_cast<int>(kRequestTimeoutSec) + 5);
+
+// Inclusive XYZ index range of the web-mercator tiles of zoom z that intersect a mercator rect.
+struct TileRange
+{
+  int m_minX, m_maxX, m_minY, m_maxY;
+  uint64_t Count() const { return static_cast<uint64_t>(m_maxX - m_minX + 1) * (m_maxY - m_minY + 1); }
+};
+
+TileRange GetTileRange(m2::RectD const & rect, int z)
+{
+  int const n = 1 << z;
+  // OM mercator spans [-180, 180] on both axes. XYZ x grows east from the west edge; XYZ y grows
+  // south from the north edge (same convention as ToSourceTile).
+  auto const toIndex = [n](double fraction)
+  { return std::clamp(static_cast<int>(std::floor(fraction * n)), 0, n - 1); };
+  using mercator::Bounds;
+  return {toIndex((rect.minX() - Bounds::kMinX) / Bounds::kRangeX),
+          toIndex((rect.maxX() - Bounds::kMinX) / Bounds::kRangeX),
+          toIndex((Bounds::kMaxY - rect.maxY()) / Bounds::kRangeY),
+          toIndex((Bounds::kMaxY - rect.minY()) / Bounds::kRangeY)};
+}
 
 // XYZ raster PNGs store row 0 = north (image top). The tile-background shader maps the quad's
 // south edge (mercator minY) to texture v = 0, and a sampler's v = 0 returns the first uploaded
@@ -118,6 +149,7 @@ RasterTileProvider::RasterTileProvider(Params params, TReadyFn onReady, TDownloa
   : m_params(std::move(params))
   , m_onReady(std::move(onReady))
   , m_downloadFn(std::move(downloadFn))
+  , m_maxZoom(m_params.m_maxZoom)
 {
   CHECK(m_onReady != nullptr, ());
 
@@ -130,6 +162,12 @@ RasterTileProvider::RasterTileProvider(Params params, TReadyFn onReady, TDownloa
   // The scan stats every cached file — run it on the File thread instead of stalling the caller.
   // RequestTile's cache reads are posted to the same (serial) File queue, so they run after it.
   GetPlatform().RunTask(Platform::Thread::File, [this]() { InitDiskCache(); });
+}
+
+RasterTileProvider::~RasterTileProvider()
+{
+  CancelPrefetch();
+  JoinPrefetch();
 }
 
 std::string RasterTileProvider::SourceTile::GetUid() const
@@ -188,7 +226,7 @@ RasterTileProvider::SourceTile RasterTileProvider::ToSourceTile(df::TileKey cons
 
 bool RasterTileProvider::RequestTile(df::TileKey const & tileKey, dp::BackgroundMode mode)
 {
-  SourceTile const src = ToSourceTile(tileKey, m_params.m_minZoom, m_params.m_maxZoom);
+  SourceTile const src = ToSourceTile(tileKey, m_params.m_minZoom, m_maxZoom.load());
   if (!src.IsValid())
     return false;
 
@@ -298,20 +336,20 @@ void RasterTileProvider::StartDownload(df::TileKey const & tileKey, dp::Backgrou
       m_onReady(tileKey, mode, src.GetUid(), width, height, src.m_rect, std::move(rgba));
   };
 
-  TCancelFn cancelFn;
+  AttachCancel(tileKey, requestId, StartTransfer(url, std::move(handler)));
+}
+
+RasterTileProvider::TCancelFn RasterTileProvider::StartTransfer(std::string const & url,
+                                                                platform::HttpClient::CompletionHandler handler)
+{
   if (m_downloadFn)
-  {
-    cancelFn = m_downloadFn(url, std::move(handler));
-  }
-  else
-  {
-    platform::HttpClient request(url);
-    request.SetTimeout(kRequestTimeoutSec);
-    request.SetFollowRedirects(true);
-    auto handle = request.RunHttpRequestAsync(std::move(handler));
-    cancelFn = [handle = std::move(handle)]() mutable { handle.Cancel(); };
-  }
-  AttachCancel(tileKey, requestId, std::move(cancelFn));
+    return m_downloadFn(url, std::move(handler));
+
+  platform::HttpClient request(url);
+  request.SetTimeout(kRequestTimeoutSec);
+  request.SetFollowRedirects(true);
+  auto handle = request.RunHttpRequestAsync(std::move(handler));
+  return [handle = std::move(handle)]() mutable { handle.Cancel(); };
 }
 
 void RasterTileProvider::CancelTile(df::TileKey const & tileKey, dp::BackgroundMode /* mode */)
@@ -371,6 +409,7 @@ void RasterTileProvider::InitDiskCache()
 
   LOG(LINFO, ("Disk cache", m_cacheIndex.size(), "tiles,", m_cacheBytes / 1024, "KB (cap",
               m_params.m_maxCacheBytes / 1024, "KB)"));
+  m_cacheReady = true;  // a waiting prefetch may now index its own files
 }
 
 void RasterTileProvider::TouchCacheEntry(std::string const & name)
@@ -448,6 +487,15 @@ void RasterTileProvider::Reconfigure(std::string urlTemplate, uint64_t maxCacheB
     m_params.m_urlTemplate = std::move(urlTemplate);
   }
 
+  // A prefetch of the old source must be fully stopped before its cache is cleared, otherwise a
+  // late write would leave an old-source tile under a new-source name. No lock is held here: the
+  // workers take m_cacheMutex.
+  if (urlChanged)
+  {
+    CancelPrefetch();
+    JoinPrefetch();
+  }
+
   std::lock_guard lock(m_cacheMutex);
   m_params.m_maxCacheBytes = maxCacheBytes;
 
@@ -489,4 +537,216 @@ void RasterTileProvider::AttachCancel(df::TileKey const & tileKey, uint64_t requ
   }
   if (cancelImmediately && cancelFn)
     cancelFn();
+}
+
+void RasterTileProvider::SetMaxZoom(int maxZoom)
+{
+  m_maxZoom = maxZoom;
+}
+
+// ---- Offline prefetch ----
+
+uint64_t RasterTileProvider::CountPrefetchTiles(m2::RectD const & mercatorRect, int minZoom, int maxZoom)
+{
+  uint64_t count = 0;
+  for (int z = std::max(minZoom, 0); z <= maxZoom; ++z)
+    count += GetTileRange(mercatorRect, z).Count();
+  return count;
+}
+
+std::vector<RasterTileProvider::SourceTile> RasterTileProvider::ListPrefetchTiles(m2::RectD const & mercatorRect,
+                                                                                  int minZoom, int maxZoom)
+{
+  std::vector<SourceTile> tiles;
+  tiles.reserve(static_cast<size_t>(CountPrefetchTiles(mercatorRect, minZoom, maxZoom)));
+  for (int z = std::max(minZoom, 0); z <= maxZoom; ++z)
+  {
+    auto const range = GetTileRange(mercatorRect, z);
+    for (int y = range.m_minY; y <= range.m_maxY; ++y)
+    {
+      for (int x = range.m_minX; x <= range.m_maxX; ++x)
+      {
+        SourceTile tile;
+        tile.m_z = z;
+        tile.m_x = x;
+        tile.m_y = y;
+        tiles.push_back(tile);
+      }
+    }
+  }
+  return tiles;
+}
+
+bool RasterTileProvider::StartPrefetch(m2::RectD const & mercatorRect, int minZoom, int maxZoom)
+{
+  std::lock_guard lock(m_prefetchMutex);
+  if (static_cast<PrefetchState>(m_prefetchState.load()) == PrefetchState::Running)
+    return false;
+
+  std::string urlTemplate;
+  {
+    std::lock_guard activeLock(m_activeMutex);
+    urlTemplate = m_params.m_urlTemplate;
+  }
+  if (urlTemplate.empty())
+    return false;
+
+  // Same zoom range as the renderer requests: ToSourceTile never asks below zoom 1 or m_minZoom,
+  // nor above the current maximum zoom.
+  minZoom = std::max({minZoom, m_params.m_minZoom, 1});
+  maxZoom = std::min(maxZoom, m_maxZoom.load());
+  if (minZoom > maxZoom)
+    return false;
+  uint64_t const count = CountPrefetchTiles(mercatorRect, minZoom, maxZoom);
+  if (count == 0 || count > kMaxPrefetchTiles)
+    return false;
+
+  // A previous run has ended (its state is not Running): reap its thread before starting a new one.
+  if (m_prefetchThread.joinable())
+    m_prefetchThread.join();
+
+  m_prefetchCancel = false;
+  m_prefetchTotal = static_cast<uint32_t>(count);
+  m_prefetchDone = 0;
+  m_prefetchFailed = 0;
+  m_prefetchBytes = 0;
+  m_prefetchState = static_cast<uint8_t>(PrefetchState::Running);
+  LOG(LINFO, ("Prefetch of", count, "tiles, zooms", minZoom, "to", maxZoom));
+
+  m_prefetchThread = std::thread([this, tiles = ListPrefetchTiles(mercatorRect, minZoom, maxZoom),
+                                  urlTemplate = std::move(urlTemplate)]() mutable
+  { RunPrefetch(std::move(tiles), std::move(urlTemplate)); });
+  return true;
+}
+
+void RasterTileProvider::CancelPrefetch()
+{
+  m_prefetchCancel = true;
+}
+
+void RasterTileProvider::JoinPrefetch()
+{
+  std::lock_guard lock(m_prefetchMutex);
+  if (m_prefetchThread.joinable())
+    m_prefetchThread.join();
+}
+
+RasterTileProvider::PrefetchProgress RasterTileProvider::GetPrefetchProgress() const
+{
+  PrefetchProgress progress;
+  progress.m_state = static_cast<PrefetchState>(m_prefetchState.load());
+  progress.m_total = m_prefetchTotal;
+  progress.m_done = m_prefetchDone;
+  progress.m_failed = m_prefetchFailed;
+  progress.m_bytes = m_prefetchBytes;
+  return progress;
+}
+
+void RasterTileProvider::RunPrefetch(std::vector<SourceTile> tiles, std::string urlTemplate)
+{
+  // Wait for InitDiskCache (queued on the File thread at construction) to index the existing files.
+  while (!m_cacheReady && !m_prefetchCancel)
+    std::this_thread::sleep_for(kPrefetchPollPeriod);
+
+  std::atomic<size_t> next{0};
+  std::atomic<bool> cacheFull{false};
+  // Each worker takes the next tile index until the list is done, the cache is full or a cancel.
+  auto const worker = [&]()
+  {
+    while (!m_prefetchCancel && !cacheFull)
+    {
+      size_t const i = next++;
+      if (i >= tiles.size())
+        return;
+      uint64_t bytes = 0;
+      switch (PrefetchOne(tiles[i], urlTemplate, bytes))
+      {
+      case FetchResult::Stored: m_prefetchBytes += bytes; break;
+      case FetchResult::AlreadyCached: break;
+      case FetchResult::Failed: ++m_prefetchFailed; break;
+      case FetchResult::CacheFull: cacheFull = true; return;
+      case FetchResult::Cancelled: return;
+      }
+      ++m_prefetchDone;
+    }
+  };
+
+  std::vector<std::thread> workers;
+  for (size_t i = 0; i < std::min(kPrefetchThreads, tiles.size()); ++i)
+    workers.emplace_back(worker);
+  for (auto & w : workers)
+    w.join();
+
+  auto const state = m_prefetchCancel ? PrefetchState::Cancelled
+                     : cacheFull      ? PrefetchState::CacheFull
+                                      : PrefetchState::Finished;
+  LOG(LINFO, ("Prefetch ended:", static_cast<int>(state), "done", m_prefetchDone.load(), "of", tiles.size(),
+              "failed", m_prefetchFailed.load(), "bytes", m_prefetchBytes.load()));
+  // Last statement: once the state leaves Running, StartPrefetch may join this thread.
+  m_prefetchState = static_cast<uint8_t>(state);
+}
+
+RasterTileProvider::FetchResult RasterTileProvider::PrefetchOne(SourceTile const & src,
+                                                                std::string const & urlTemplate,
+                                                                uint64_t & bytesWritten)
+{
+  auto const fileName = src.GetFileName();
+  if (IsCached(fileName))
+    return FetchResult::AlreadyCached;
+
+  // The transport calls the handler on its own thread, possibly after a cancel or a timeout here:
+  // the promise is shared and fulfilled at most once, so a late completion is harmless.
+  auto promise = std::make_shared<std::promise<platform::HttpClient::Result>>();
+  auto fulfilled = std::make_shared<std::atomic<bool>>(false);
+  auto future = promise->get_future();
+  TCancelFn const cancelFn = StartTransfer(SubstituteZXY(urlTemplate, src.m_z, src.m_x, src.m_y),
+                                           [promise, fulfilled](platform::HttpClient::Result result)
+  {
+    if (!fulfilled->exchange(true))
+      promise->set_value(std::move(result));
+  });
+
+  auto const deadline = std::chrono::steady_clock::now() + kPrefetchRequestDeadline;
+  while (future.wait_for(kPrefetchPollPeriod) != std::future_status::ready)
+  {
+    bool const cancelled = m_prefetchCancel;
+    if (cancelled || std::chrono::steady_clock::now() > deadline)
+    {
+      if (cancelFn)
+        cancelFn();
+      return cancelled ? FetchResult::Cancelled : FetchResult::Failed;
+    }
+  }
+
+  auto const result = future.get();
+  auto const & body = result.m_serverResponse;
+  if (!result.m_success || result.m_errorCode != 200 || body.empty())
+    return FetchResult::Failed;
+
+  // Keep only real images: a server error page served with 200 must not poison the cache.
+  int w = 0, h = 0, comp = 0;
+  if (!stbi_info_from_memory(reinterpret_cast<stbi_uc const *>(body.data()), static_cast<int>(body.size()), &w, &h,
+                             &comp))
+    return FetchResult::Failed;
+
+  // Stop rather than evict: an LRU eviction would delete tiles of this or an earlier prefetch.
+  if (!HasRoomFor(body.size()))
+    return FetchResult::CacheFull;
+  if (!WriteTileCache(m_cacheDir + fileName, body.data(), body.size()))
+    return FetchResult::Failed;
+  AddCacheEntry(fileName, body.size());
+  bytesWritten = body.size();
+  return FetchResult::Stored;
+}
+
+bool RasterTileProvider::IsCached(std::string const & name)
+{
+  std::lock_guard lock(m_cacheMutex);
+  return m_cacheIndex.contains(name);
+}
+
+bool RasterTileProvider::HasRoomFor(uint64_t size)
+{
+  std::lock_guard lock(m_cacheMutex);
+  return m_cacheBytes + size <= m_params.m_maxCacheBytes;
 }

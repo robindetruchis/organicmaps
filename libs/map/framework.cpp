@@ -95,6 +95,7 @@ std::string_view constexpr kBgTilesEnabledKey = "BgTilesEnabled";          // cu
 std::string_view constexpr kBgTilesUrlKey = "BgTilesUrl";                  // custom raster tiles URL template
 std::string_view constexpr kBgTilesCacheSizeMBKey = "BgTilesCacheMB";      // custom raster tiles disk cache cap
 std::string_view constexpr kBgTilesAreaOpacityKey = "BgTilesAreaOpacity";  // area-fill opacity over satellite tiles, %
+std::string_view constexpr kBgTilesMaxZoomKey = "BgTilesMaxZoom";          // maximum source zoom of the tiles server
 uint32_t constexpr kDefaultBgTilesCacheSizeMB = 50;
 uint32_t constexpr kDefaultBgTilesAreaOpacityPct = 50;  // half-transparent area fills by default in Satellite mode
 std::string_view constexpr kAllow3dKey = "Allow3d";
@@ -3030,7 +3031,8 @@ void Framework::CreateBackgroundTilesProvider(std::string const & url, uint32_t 
 {
   RasterTileProvider::Params rp;
   rp.m_urlTemplate = url;
-  rp.m_maxZoom = 19;  // standard web-mercator detail; deeper OM tiles reuse the ancestor sub-rect.
+  // User-set maximum source zoom (19 by default); deeper OM tiles reuse the ancestor sub-rect.
+  rp.m_maxZoom = static_cast<int>(GetBackgroundTilesMaxZoom());
   rp.m_maxCacheBytes = static_cast<uint64_t>(cacheSizeMB) * 1024 * 1024;
   // Global coverage (whole world) — min zoom and the lat/lon box keep their defaults.
 
@@ -3133,6 +3135,61 @@ uint32_t Framework::GetBackgroundTilesAreaOpacity()
   if (!settings::Get(kBgTilesAreaOpacityKey, opacityPct) || opacityPct > kBackgroundTilesMaxAreaOpacityPct)
     opacityPct = kDefaultBgTilesAreaOpacityPct;
   return opacityPct;
+}
+
+void Framework::SetBackgroundTilesMaxZoom(uint32_t maxZoom)
+{
+  maxZoom = math::Clamp(maxZoom, kBackgroundTilesMinMaxZoom, kBackgroundTilesMaxMaxZoom);
+  settings::Set(kBgTilesMaxZoomKey, maxZoom);
+  if (m_rasterTileProvider)
+    m_rasterTileProvider->SetMaxZoom(static_cast<int>(maxZoom));
+}
+
+uint32_t Framework::GetBackgroundTilesMaxZoom()
+{
+  uint32_t maxZoom;
+  if (!settings::Get(kBgTilesMaxZoomKey, maxZoom) || maxZoom < kBackgroundTilesMinMaxZoom ||
+      maxZoom > kBackgroundTilesMaxMaxZoom)
+    maxZoom = kBackgroundTilesMaxMaxZoom;  // the previous fixed value
+  return maxZoom;
+}
+
+uint64_t Framework::CountBackgroundTilesForPrefetch() const
+{
+  // Same zoom clamping as RasterTileProvider::StartPrefetch, so the count matches what it fetches.
+  int const minZoom = std::max(kBackgroundTilesPrefetchMinZoom, 1);
+  int const maxZoom = static_cast<int>(GetBackgroundTilesMaxZoom());
+  if (minZoom > maxZoom)
+    return 0;
+  return RasterTileProvider::CountPrefetchTiles(GetCurrentViewport(), minZoom, maxZoom);
+}
+
+bool Framework::StartBackgroundTilesPrefetch()
+{
+  if (!m_rasterTileProvider || !IsBackgroundTilesEnabled())
+    return false;
+  return m_rasterTileProvider->StartPrefetch(GetCurrentViewport(), kBackgroundTilesPrefetchMinZoom,
+                                             static_cast<int>(GetBackgroundTilesMaxZoom()));
+}
+
+void Framework::CancelBackgroundTilesPrefetch()
+{
+  if (m_rasterTileProvider)
+    m_rasterTileProvider->CancelPrefetch();
+}
+
+Framework::BackgroundTilesPrefetchProgress Framework::GetBackgroundTilesPrefetchProgress() const
+{
+  BackgroundTilesPrefetchProgress res;
+  if (!m_rasterTileProvider)
+    return res;
+  auto const p = m_rasterTileProvider->GetPrefetchProgress();
+  res.m_state = static_cast<int>(p.m_state);
+  res.m_total = p.m_total;
+  res.m_done = p.m_done;
+  res.m_failed = p.m_failed;
+  res.m_bytes = p.m_bytes;
+  return res;
 }
 
 bool Framework::IsWellFormedBackgroundTilesURL(std::string const & url)

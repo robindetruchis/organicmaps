@@ -780,6 +780,33 @@ public:
   // The settings UI calls this before committing and refuses to close on an enabled, malformed URL.
   static bool IsWellFormedBackgroundTilesURL(std::string const & url);
 
+  // Maximum source zoom requested from the tile server (and downloaded by the prefetch below).
+  // Deeper map zooms upscale the tile of this zoom, so it must not exceed the server's own maximum
+  // (16 for the IGN slope map), otherwise those zooms show nothing offline.
+  static uint32_t constexpr kBackgroundTilesMinMaxZoom = 1;
+  static uint32_t constexpr kBackgroundTilesMaxMaxZoom = 19;
+  void SetBackgroundTilesMaxZoom(uint32_t maxZoom);
+  static uint32_t GetBackgroundTilesMaxZoom();
+
+  // Offline prefetch of the area shown on the map (the current viewport) into the tiles cache, for
+  // the source zooms kBackgroundTilesPrefetchMinZoom..GetBackgroundTilesMaxZoom(). Needs an active
+  // layer (enabled, with a URL). Progress is polled with GetBackgroundTilesPrefetchProgress.
+  static int constexpr kBackgroundTilesPrefetchMinZoom = 6;
+  struct BackgroundTilesPrefetchProgress
+  {
+    int m_state = 0;  // RasterTileProvider::PrefetchState: 0 idle, 1 running, 2 finished, 3 cancelled, 4 cache full
+    uint64_t m_total = 0;
+    uint64_t m_done = 0;
+    uint64_t m_failed = 0;
+    uint64_t m_bytes = 0;
+  };
+  // Tile count of the viewport prefetch, to confirm with the user before starting it.
+  uint64_t CountBackgroundTilesForPrefetch() const;
+  // Returns false when no provider is active, a prefetch is running, or the area is empty or too large.
+  bool StartBackgroundTilesPrefetch();
+  void CancelBackgroundTilesPrefetch();
+  BackgroundTilesPrefetchProgress GetBackgroundTilesPrefetchProgress() const;
+
   void SetLargeFontsSize(bool isLargeSize);
   // Multiplied on top of the SetLargeFontsSize (Large Fonts) factor.
   void SetFontScaleFactor(double scaleFactor);

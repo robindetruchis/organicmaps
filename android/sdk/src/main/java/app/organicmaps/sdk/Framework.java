@@ -205,6 +205,16 @@ public class Framework
   public static native int nativeGetBackgroundTilesCacheSizeMB();
   public static native boolean nativeIsBackgroundTilesEnabled();
   public static native int nativeGetBackgroundTilesAreaOpacity();
+  // Maximum source zoom of the tiles server (1..19); deeper map zooms upscale the tile of this zoom.
+  public static native void nativeSetBackgroundTilesMaxZoom(int maxZoom);
+  public static native int nativeGetBackgroundTilesMaxZoom();
+  // Offline prefetch of the area shown on the map into the tiles cache.
+  public static native long nativeCountBackgroundTilesForPrefetch();
+  public static native boolean nativeStartBackgroundTilesPrefetch();
+  public static native void nativeCancelBackgroundTilesPrefetch();
+  // {state, total, done, failed, bytes}; state: 0 idle, 1 running, 2 finished, 3 cancelled, 4 cache full.
+  @NonNull
+  public static native long[] nativeGetBackgroundTilesPrefetchProgress();
   public static native ParsedSearchRequest nativeGetParsedSearchRequest();
   public static native @Nullable String nativeGetParsedAppName();
   public static native @Nullable String nativeGetParsedOAuth2Code();

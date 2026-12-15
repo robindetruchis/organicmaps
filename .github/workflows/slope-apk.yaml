@@ -1,12 +1,13 @@
-# Builds a personal Android APK with the slope angle bands (see libs/shaders/GL/terrain_shade.*.glsl).
-# Runs on every push to the slope-shading branch, or manually from the Actions tab.
+# Builds a personal Android APK with the slope angle bands (see libs/shaders/GL/terrain_shade.*.glsl)
+# and the offline tiles download. Runs on every push to any branch except master (the upstream
+# workflows build master), or manually from the Actions tab.
 # The APK is attached to the run as the "organicmaps-slope-apk" artifact.
 name: Slope APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - slope-shading
+    branches-ignore:
+      - master
 
 env:
   JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64  # Same JDK as the upstream Android workflows
