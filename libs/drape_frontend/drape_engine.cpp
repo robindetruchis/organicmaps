@@ -700,6 +700,12 @@ void DrapeEngine::SetTerrainLight(double azimuthDeg, double altitudeDeg, double 
                                   MessagePriority::Normal);
 }
 
+void DrapeEngine::SetTerrainSlopeBands(bool enabled)
+{
+  m_threadCommutator->PostMessage(ThreadsCommutator::RenderThread,
+                                  make_unique_dp<SetTerrainSlopeBandsMessage>(enabled), MessagePriority::Normal);
+}
+
 void DrapeEngine::EnablePerspective()
 {
   m_threadCommutator->PostMessage(ThreadsCommutator::RenderThread, make_unique_dp<EnablePerspectiveMessage>(),

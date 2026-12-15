@@ -14,8 +14,11 @@ layout (binding = 0) uniform UBO
   float u_opacity;
   float u_zScale;
   float u_isOutlinePass;
+  // MapProgramParams::m_bookmarkScale, unused here.
   float u_dummy1;
-  float u_dummy2;
+  // 1.0 draws the slope angle bands (the "Slopes" layer), 0.0 only the hillshade.
+  // Same offset as MapProgramParams::m_slopeBands (the Vulkan UBO is a copy of the C++ struct).
+  float u_slopeBands;
   float u_dummy3;
   vec4 u_terrainLightDir;
 };

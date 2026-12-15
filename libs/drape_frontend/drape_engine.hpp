@@ -230,6 +230,10 @@ public:
   // no tile re-read) - cheap enough for a device-motion stream.
   void SetTerrainLight(double azimuthDeg, double altitudeDeg, double shadowGamma);
 
+  // Shows or hides the slope angle bands over the terrain hillshade; a per-frame uniform,
+  // so the standing terrain geometry is reused (no tile re-read).
+  void SetTerrainSlopeBands(bool enabled);
+
   void OnEnterForeground();
   void OnEnterBackground();
 

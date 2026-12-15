@@ -52,6 +52,10 @@ public class LayerBottomSheetItem
       drawableResId = R.drawable.ic_layers_isoline;
       buttonTextResource = R.string.button_layer_terrain;
       break;
+    case SLOPES:
+      drawableResId = R.drawable.ic_layers_slopes;
+      buttonTextResource = R.string.button_layer_slopes;
+      break;
     case TRAFFIC:
       drawableResId = R.drawable.ic_layers_traffic;
       buttonTextResource = R.string.button_layer_traffic;

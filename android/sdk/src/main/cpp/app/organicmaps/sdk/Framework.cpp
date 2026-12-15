@@ -1728,6 +1728,17 @@ JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeIsOutdoorsLayerEnabl
   return static_cast<jboolean>(Framework::LoadOutdoorsEnabled());
 }
 
+// The slope angle bands over the terrain hillshade (the "Slopes" layer, see Framework::SetTerrainSlopeBandsEnabled).
+JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeSetTerrainSlopeBandsEnabled(JNIEnv *, jclass, jboolean enabled)
+{
+  frm()->SetTerrainSlopeBandsEnabled(static_cast<bool>(enabled));
+}
+
+JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeIsTerrainSlopeBandsEnabled(JNIEnv *, jclass)
+{
+  return static_cast<jboolean>(Framework::LoadTerrainSlopeBandsEnabled());
+}
+
 JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeSetHikingLayerEnabled(JNIEnv *, jclass, jboolean enabled)
 {
   frm()->SetHikingEnabled(enabled);

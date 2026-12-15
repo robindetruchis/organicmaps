@@ -61,6 +61,7 @@ public:
     Allow3dBuildings,
     SetMapLangIndex,
     SetTerrainLight,
+    SetTerrainSlopeBands,
     EnablePerspective,
     FlushCirclesPack,
     CacheCirclesPack,

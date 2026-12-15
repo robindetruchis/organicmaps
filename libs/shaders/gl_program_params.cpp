@@ -115,6 +115,7 @@ void GLProgramParamsSetter::Apply(ref_ptr<dp::GraphicsContext> context, ref_ptr<
   Parameter::CheckApply(guard, "u_bookmarkScale", params.m_bookmarkScale);
   Parameter::CheckApply(guard, "u_contrastGamma", params.m_contrastGamma);
   Parameter::CheckApply(guard, "u_terrainLightDir", params.m_terrainLightDir);
+  Parameter::CheckApply(guard, "u_slopeBands", params.m_slopeBands);
 }
 
 void GLProgramParamsSetter::Apply(ref_ptr<dp::GraphicsContext> context, ref_ptr<dp::GpuProgram> program,

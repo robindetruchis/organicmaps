@@ -29,37 +29,8 @@ glsl::vec3 ToUnitNormal(terrain::TerrainNormal const & n)
   double const length = std::sqrt(n.m_x * n.m_x + n.m_y * n.m_y + n.m_z * n.m_z);
   return length < 1e-15 ? glsl::vec3(0, 0, 1) : glsl::vec3(n.m_x / length, n.m_y / length, n.m_z / length);
 }
-
-// The unit normal of ONE terrain triangle, not averaged with its neighbors: it carries the exact
-// slope of the stored surface, so the slope bands are not flattened by the vertex smoothing.
-// Same frame and formula as terrain::CalculateTerrainNormals: mercator x (east) and y (north),
-// the altitude difference converted to mercator units by zScale, +z up.
-glsl::vec3 FaceUnitNormal(m2::PointD const & a, m2::PointD const & b, m2::PointD const & c, double altitudeA,
-                          double altitudeB, double altitudeC, double zScale)
-{
-  auto const ab = b - a, ac = c - a;
-  double const dzb = (altitudeB - altitudeA) * zScale, dzc = (altitudeC - altitudeA) * zScale;
-  terrain::TerrainNormal n;
-  n.m_x = ab.y * dzc - dzb * ac.y;
-  n.m_y = dzb * ac.x - ab.x * dzc;
-  n.m_z = ab.x * ac.y - ab.y * ac.x;
-  // The TIN and the raster triangles are both CCW, so z is already positive; flip anyway so the
-  // normal always points up whatever the winding (the hillshade lighting relies on it).
-  if (n.m_z < 0)
-  {
-    n.m_x = -n.m_x;
-    n.m_y = -n.m_y;
-    n.m_z = -n.m_z;
-  }
-  return ToUnitNormal(n);
-}
 }  // namespace
 
-// Flat (per-triangle) shading: every emitted triangle gets the normal of its own face, both for
-// the TIN and for the raster patches. The raster cells are emitted as a triangle list instead of
-// the grid strips, because a strip shares its vertices (and so its normals) between triangles.
-// Trade-off: the slope is not smoothed anymore, but the mesh facets show in the hillshade, and
-// the raster parts cost about 1.5x more vertices than with the strips.
 TerrainShadeGeometry BuildTerrainShade(terrain::TerrainData const & data, m2::RectD const & tileRect,
                                        base::SharedCancellable const & cancellable)
 {
@@ -71,9 +42,15 @@ TerrainShadeGeometry BuildTerrainShade(terrain::TerrainData const & data, m2::Re
   double const zScale = 1.0 / mercator::DistanceOnEarth({center.x - 0.5, center.y}, {center.x + 0.5, center.y});
 
   auto const & points = mesh.GetPoints();
-  auto const & altitudes = mesh.GetAltitudes();
   auto const & triangles = mesh.GetTriangles();
 
+  // Pass 1: accumulate the area-weighted face normals per vertex. The mesh vertices are
+  // deduplicated across features and blocks, so the smoothed per-vertex normals agree
+  // along every seam. Triangles outside the tile still contribute to their vertices,
+  // only the intersecting ones are emitted.
+  auto const jointNormals = terrain::CalculateTerrainNormals(data, zScale, cancellable, tileRect);
+  if (cancellable.IsCancelled())
+    return {};
   TerrainShadeGeometry geometry;
   auto & vertices = geometry.m_triangles;
   auto const makeVertex = [&](m2::PointD const & p, glsl::vec3 const & normal)
@@ -114,50 +91,92 @@ TerrainShadeGeometry BuildTerrainShade(terrain::TerrainData const & data, m2::Re
       m2::ClipTriangleByRect(tileRect, pa, pc, pb, emit);
   };
 
-  // TIN: one face normal per triangle, computed only for the triangles that reach the tile.
+  // Only the drawn vertices are normalized; the full halo above still contributes to their
+  // smoothed normals. Lighting remains entirely in the shader.
+  std::vector<glsl::vec3> unitNormals(points.size());
+  std::vector<bool> normalized(points.size(), false);
+  auto const unitNormal = [&](uint32_t i) -> glsl::vec3 const &
+  {
+    if (!normalized[i])
+    {
+      normalized[i] = true;
+      unitNormals[i] = ToUnitNormal(jointNormals.m_tin[i]);
+    }
+    return unitNormals[i];
+  };
   for (size_t t = 0; t + 2 < triangles.size(); t += 3)
   {
-    if ((t % 3072 == 0) && cancellable.IsCancelled())
-      return {};
     uint32_t const i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
     m2::RectD triRect(points[i0], points[i1]);
     triRect.Add(points[i2]);
-    if (!tileRect.IsIntersect(triRect))
-      continue;
-    auto const normal =
-        FaceUnitNormal(points[i0], points[i1], points[i2], altitudes[i0], altitudes[i1], altitudes[i2], zScale);
-    emitClipped(points[i0], points[i1], points[i2], normal, normal, normal);
+    if (tileRect.IsIntersect(triRect))
+      emitClipped(points[i0], points[i1], points[i2], unitNormal(i0), unitNormal(i1), unitNormal(i2));
   }
 
-  // Raster patches: the two triangles of every cell (the RasterPatch::Triangle split, with the
-  // fixed SW-NE diagonal), each with its own face normal. emitClipped keeps the cells inside the
-  // tile as they are and clips the edge cells, so geometry.m_gridRows stays empty.
-  for (auto const & patch : data.m_rasterPatches)
+  auto & gridRows = geometry.m_gridRows;
+  for (size_t p = 0; p < data.m_rasterPatches.size(); ++p)
   {
     if (cancellable.IsCancelled())
       return {};
+    auto const & patch = data.m_rasterPatches[p];
     if (!tileRect.IsIntersect(patch.GetRect()))
       continue;
+    std::vector<glsl::vec3> gridNormals(patch.m_heights.size());
+    std::vector<bool> gridNormalized(patch.m_heights.size(), false);
+    auto const gridNormal = [&](uint32_t i) -> glsl::vec3 const &
+    {
+      if (!gridNormalized[i])
+      {
+        gridNormalized[i] = true;
+        gridNormals[i] = ToUnitNormal(jointNormals.m_raster[p][i]);
+      }
+      return gridNormals[i];
+    };
     uint32_t const stride = patch.CellsX() + 1;
     for (uint32_t y = 0; y < patch.CellsY(); ++y)
     {
       if (cancellable.IsCancelled())
         return {};
+      std::vector<gpu::TerrainShadeVertex> row;
+      // The tile clips the rows of a patch alike.
+      if (!gridRows.empty())
+        row.reserve(gridRows.back().size());
+      auto const flushRow = [&]
+      {
+        if (!row.empty())
+          gridRows.push_back(std::move(row));
+        row.clear();
+      };
       for (uint32_t x = 0; x < patch.CellsX(); ++x)
       {
-        // Skip the cells that do not reach the tile (SW and NE corners bound the cell).
         uint32_t const sw = y * stride + x, ne = sw + stride + 1;
-        if (!tileRect.IsIntersect(m2::RectD(patch.Point(sw), patch.Point(ne))))
+        auto const a = patch.Point(sw), b = patch.Point(ne);
+        if (tileRect.IsPointInside(a) && tileRect.IsPointInside(b))
+        {
+          if (row.empty())
+          {
+            auto const nw = makeVertex(patch.Point(sw + stride), gridNormal(sw + stride));
+            row.push_back(nw);  // Shift strip parity to CW.
+            row.push_back(nw);
+            row.push_back(makeVertex(a, gridNormal(sw)));
+          }
+          row.push_back(makeVertex(b, gridNormal(ne)));
+          row.push_back(makeVertex(patch.Point(sw + 1), gridNormal(sw + 1)));
           continue;
+        }
+        flushRow();
+        if (!tileRect.IsIntersect(m2::RectD(a, b)))
+          continue;
+        // Only edge cells need temporary clipped triangles. Normals are
+        // interpolated on exactly the same fixed-diagonal surface as the TIN path.
         for (uint32_t t : {2 * (y * patch.CellsX() + x), 2 * (y * patch.CellsX() + x) + 1})
         {
           auto const v = patch.Triangle(t);
-          m2::PointD const a = patch.Point(v[0]), b = patch.Point(v[1]), c = patch.Point(v[2]);
-          auto const normal =
-              FaceUnitNormal(a, b, c, patch.m_heights[v[0]], patch.m_heights[v[1]], patch.m_heights[v[2]], zScale);
-          emitClipped(a, b, c, normal, normal, normal);
+          emitClipped(patch.Point(v[0]), patch.Point(v[1]), patch.Point(v[2]), gridNormal(v[0]), gridNormal(v[1]),
+                      gridNormal(v[2]));
         }
       }
+      flushRow();
     }
   }
   return geometry;

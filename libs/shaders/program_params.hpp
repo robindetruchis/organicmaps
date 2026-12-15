@@ -81,7 +81,9 @@ struct ALIGNMENT MapProgramParams
   float m_bookmarkScale = 1.0f;
   // The explicit padding keeps the appended vec4 16-aligned in every backend layout
   // (C++ glsl::vec4 is 4-aligned, std140/MSL float4 are 16-aligned).
-  float m_dummy1 = 0.0f;
+  // TerrainShade only: 1 draws the slope angle bands over the hillshade (the "Slopes" layer), 0 not.
+  // It takes the place of a former padding float, so the struct layout is unchanged.
+  float m_slopeBands = 0.0f;
   float m_dummy2 = 0.0f;
   // The terrain hillshade light of the TerrainShade program: xyz is the unit direction
   // towards the light in the mercator frame (+x east, +y north, +z up; z doubles as the

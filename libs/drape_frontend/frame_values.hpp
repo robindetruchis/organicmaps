@@ -37,6 +37,8 @@ struct FrameValues
   float m_zScale = 1.0f;
   // The terrain hillshade light, see MapProgramParams::m_terrainLightDir.
   glsl::vec4 m_terrainLightDir = gpu::kDefaultTerrainLightDir;
+  // 1 draws the slope angle bands over the terrain hillshade (the "Slopes" layer), 0 not.
+  float m_slopeBands = 0.0f;
 
   template <typename ParamsType>
   void SetTo(ParamsType & params) const
@@ -45,6 +47,7 @@ struct FrameValues
     SetPivotTransform(params);
     SetZScale(params);
     SetTerrainLightDir(params);
+    SetSlopeBands(params);
   }
 
 private:
@@ -52,5 +55,6 @@ private:
   DECLARE_SETTER(SetPivotTransform, m_pivotTransform)
   DECLARE_SETTER(SetZScale, m_zScale)
   DECLARE_SETTER(SetTerrainLightDir, m_terrainLightDir)
+  DECLARE_SETTER(SetSlopeBands, m_slopeBands)
 };
 }  // namespace df

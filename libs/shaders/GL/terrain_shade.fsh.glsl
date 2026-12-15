@@ -13,8 +13,11 @@ layout (binding = 0) uniform UBO
   float u_opacity;
   float u_zScale;
   float u_isOutlinePass;
+  // MapProgramParams::m_bookmarkScale, unused here.
   float u_dummy1;
-  float u_dummy2;
+  // 1.0 draws the slope angle bands (the "Slopes" layer), 0.0 only the hillshade.
+  // Same offset as MapProgramParams::m_slopeBands (the Vulkan UBO is a copy of the C++ struct).
+  float u_slopeBands;
   float u_dummy3;
   vec4 u_terrainLightDir;
 };
@@ -49,7 +52,8 @@ void main()
   // How much the hillshade shadow darkens a band, so the relief stays readable in color.
   const float kBandShadowDarkening = 0.35;
 
-  if (v_slopeCos <= kCos25)
+  // The bands are drawn only when the "Slopes" layer is on (u_slopeBands, see df::FrameValues).
+  if (u_slopeBands > 0.5 && v_slopeCos <= kCos25)
   {
     vec3 band;
     if (v_slopeCos > kCos30)

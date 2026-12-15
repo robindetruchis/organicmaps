@@ -50,6 +50,28 @@ public enum Mode
     public void setEnabled(@NonNull Context context, boolean isEnabled)
     {
       IsolinesManager.setEnabled(isEnabled);
+      // The slope bands are drawn on the relief terrain: switching the relief off switches them off too,
+      // so they do not reappear by surprise the next time the relief is switched on.
+      if (!isEnabled)
+        Framework.nativeSetTerrainSlopeBandsEnabled(false);
+    }
+  },
+
+  SLOPES {
+    @Override
+    public boolean isEnabled(@NonNull Context context)
+    {
+      // Shown as on only when they are actually drawn, i.e. with the relief on.
+      return IsolinesManager.isEnabled() && Framework.nativeIsTerrainSlopeBandsEnabled();
+    }
+
+    @Override
+    public void setEnabled(@NonNull Context context, boolean isEnabled)
+    {
+      // The bands need the relief terrain: switching them on switches the relief on as well.
+      if (isEnabled && !IsolinesManager.isEnabled())
+        IsolinesManager.setEnabled(true);
+      Framework.nativeSetTerrainSlopeBandsEnabled(isEnabled);
     }
   },
 

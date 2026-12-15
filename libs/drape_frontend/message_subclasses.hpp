@@ -977,6 +977,20 @@ private:
   double const m_shadowGamma;
 };
 
+// Shows or hides the slope angle bands over the terrain hillshade (see FrameValues::m_slopeBands).
+class SetTerrainSlopeBandsMessage : public Message
+{
+public:
+  explicit SetTerrainSlopeBandsMessage(bool enabled) : m_enabled(enabled) {}
+
+  Type GetType() const override { return Type::SetTerrainSlopeBands; }
+
+  bool IsEnabled() const { return m_enabled; }
+
+private:
+  bool const m_enabled;
+};
+
 class EnablePerspectiveMessage : public Message
 {
 public:

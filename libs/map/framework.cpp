@@ -104,6 +104,7 @@ std::string_view constexpr kAllowAutoZoom = "AutoZoom";
 std::string_view constexpr kTrafficEnabledKey = "TrafficEnabled";
 std::string_view constexpr kTransitSchemeEnabledKey = "TransitSchemeEnabled";
 std::string_view constexpr kIsolinesEnabledKey = "IsolinesEnabled";
+std::string_view constexpr kTerrainSlopeBandsKey = "TerrainSlopeBands";  // slope angle bands over the hillshade
 std::string_view constexpr kOutdoorsEnabledKey = "OutdoorsEnabled";
 std::string_view constexpr kTrafficSimplifiedColorsKey = "TrafficSimplifiedColors";
 std::string_view constexpr kLargeFontsSize = "LargeFontsSize";
@@ -2061,6 +2062,7 @@ void Framework::CreateDrapeEngine(ref_ptr<dp::GraphicsContextFactory> contextFac
   if (m_terrainLight)
     m_drapeEngine->SetTerrainLight(m_terrainLight->m_azimuthDeg, m_terrainLight->m_altitudeDeg,
                                    m_terrainLight->m_shadowGamma);
+  m_drapeEngine->SetTerrainSlopeBands(LoadTerrainSlopeBandsEnabled());
 
   InvalidateUserMarks();
 
@@ -3399,6 +3401,20 @@ bool Framework::LoadOutdoorsEnabled()
 void Framework::SaveOutdoorsEnabled(bool enabled)
 {
   settings::Set(kOutdoorsEnabledKey, enabled);
+}
+
+bool Framework::LoadTerrainSlopeBandsEnabled()
+{
+  bool enabled;
+  return settings::Get(kTerrainSlopeBandsKey, enabled) && enabled;
+}
+
+void Framework::SetTerrainSlopeBandsEnabled(bool enabled)
+{
+  settings::Set(kTerrainSlopeBandsKey, enabled);
+  // A running renderer switches on the next frame; a re-created one gets it in CreateDrapeEngine.
+  if (m_drapeEngine != nullptr)
+    m_drapeEngine->SetTerrainSlopeBands(enabled);
 }
 
 bool Framework::IsHikingEnabled()

@@ -456,6 +456,10 @@ public class Framework
   public static native void nativeSetOutdoorsLayerEnabled(boolean enabled);
   public static native boolean nativeIsOutdoorsLayerEnabled();
 
+  // Slope angle bands drawn over the terrain hillshade; visible only with the isolines (Relief) layer on.
+  public static native void nativeSetTerrainSlopeBandsEnabled(boolean enabled);
+  public static native boolean nativeIsTerrainSlopeBandsEnabled();
+
   public static native void nativeSetHikingLayerEnabled(boolean enabled);
   public static native boolean nativeIsHikingLayerEnabled();
 

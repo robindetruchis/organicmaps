@@ -758,6 +758,14 @@ void FrontendRenderer::AcceptMessage(ref_ptr<Message> message)
     break;
   }
 
+  case Message::Type::SetTerrainSlopeBands:
+  {
+    ref_ptr<SetTerrainSlopeBandsMessage> const msg = message;
+    // The message wakes the render loop, so the next frame redraws the terrain with or without the bands.
+    m_frameValues.m_slopeBands = msg->IsEnabled() ? 1.0f : 0.0f;
+    break;
+  }
+
   case Message::Type::FlushCirclesPack:
   {
     ref_ptr<FlushCirclesPackMessage> msg = message;

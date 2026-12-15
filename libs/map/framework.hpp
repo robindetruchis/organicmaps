@@ -846,6 +846,11 @@ public:
   static bool LoadOutdoorsEnabled();
   static void SaveOutdoorsEnabled(bool enabled);
 
+  /// The slope angle bands (25-30-35-40-45 degrees) drawn over the terrain hillshade. Persisted;
+  /// they show only where the terrain is drawn, i.e. with the isolines (Relief) layer on.
+  static bool LoadTerrainSlopeBandsEnabled();
+  void SetTerrainSlopeBandsEnabled(bool enabled);
+
   static bool IsHikingEnabled();
   void SetHikingEnabled(bool enabled);
 
