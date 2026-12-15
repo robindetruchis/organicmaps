@@ -1,0 +1,65 @@
+# Builds a personal Android APK with the slope angle bands (see libs/shaders/GL/terrain_shade.*.glsl).
+# Runs on every push to the slope-shading branch, or manually from the Actions tab.
+# The APK is attached to the run as the "organicmaps-slope-apk" artifact.
+name: Slope APK
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - slope-shading
+
+env:
+  JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64  # Same JDK as the upstream Android workflows
+
+jobs:
+  build:
+    name: Build FdroidProfileable arm64 APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Install build tools
+        shell: bash
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build
+
+      - name: Checkout sources
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 200  # tools/unix/version.sh needs the recent history
+
+      - name: Set up Gradle
+        uses: ./.github/actions/setup-gradle
+
+      - name: Checkout submodules
+        shell: bash
+        run: git submodule update --depth 1 --init --recursive --jobs=$(($(nproc) * 20))
+
+      # The Vulkan renderer reads the precompiled data/vulkan_shaders pack, not the GLSL sources,
+      # so the pack must be rebuilt from the patched shaders with glslc from the Android NDK.
+      - name: Regenerate Vulkan shaders
+        shell: bash
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
+          GLSLC="$NDK/shader-tools/linux-x86_64/glslc"
+          test -x "$GLSLC" || { echo "glslc not found at $GLSLC"; exit 1; }
+          python3 libs/shaders/vulkan_shaders_preprocessor.py libs/shaders/GL shader_index.txt shaders_lib.glsl \
+            data/vulkan_shaders "$GLSLC" empty
+          # Fail if the pack did not change: the APK would then ignore the patch on Vulkan devices.
+          if git diff --quiet data/vulkan_shaders; then echo "Vulkan pack unchanged"; exit 1; fi
+          git diff --stat data/vulkan_shaders
+
+      # Profileable = release optimizations, signed with the repository debug key,
+      # installed as app.organicmaps.profileable next to the regular Organic Maps.
+      - name: Build APK
+        shell: bash
+        working-directory: android
+        run: ./gradlew -Parm64 assembleFdroidProfileable
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: organicmaps-slope-apk
+          path: android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 30
