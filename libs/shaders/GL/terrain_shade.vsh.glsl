@@ -2,6 +2,8 @@ layout (location = 0) in vec3 a_position;
 layout (location = 1) in vec3 a_normal;
 
 layout (location = 0) out float v_intensity;
+// Cosine of the terrain slope angle at the vertex: 1.0 is flat ground, 0.0 is a vertical wall.
+layout (location = 1) out float v_slopeCos;
 
 layout (binding = 0) uniform UBO
 {
@@ -26,8 +28,13 @@ void main()
   // light z IS the flat intensity): the light moves per frame, the mesh normals do
   // not. The shadow half is gamma-lifted (u_terrainLightDir.w) so the gentle slopes
   // stay visible; see df::BuildTerrainShade for the mesh/normals side.
-  float intensity = dot(normalize(a_normal), u_terrainLightDir.xyz);
+  vec3 unitNormal = normalize(a_normal);
+  float intensity = dot(unitNormal, u_terrainLightDir.xyz);
   float flatIntensity = u_terrainLightDir.z;
   float rel = (intensity - flatIntensity) / (intensity < flatIntensity ? flatIntensity : 1.0 - flatIntensity);
   v_intensity = rel < 0.0 ? -pow(-rel, u_terrainLightDir.w) : rel;
+  // Slope angle shading: df::BuildTerrainShade builds the normals with the altitude converted
+  // to Mercator units at the tile latitude (conformal projection, no vertical exaggeration),
+  // so the vertical component of the unit normal is exactly cos(slope angle).
+  v_slopeCos = abs(unitNormal.z);
 }
