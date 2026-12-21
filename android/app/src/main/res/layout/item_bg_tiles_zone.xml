@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One downloaded area in the background tiles settings: name, details, and its three actions. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:paddingTop="@dimen/margin_half">
+  <TextView
+    android:id="@+id/zone_name"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textAppearance="?android:attr/textAppearanceMedium"
+    android:textColor="?android:attr/textColorPrimary"
+    android:textStyle="bold"/>
+  <!-- Size, date, zooms; then, when it applies: incomplete, other address, or downloading. -->
+  <TextView
+    android:id="@+id/zone_details"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textAppearance="?android:attr/textAppearanceSmall"
+    android:textColor="?android:attr/textColorSecondary"/>
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="end"
+    android:orientation="horizontal">
+    <Button
+      android:id="@+id/zone_show"
+      style="@style/Widget.MaterialComponents.Button.TextButton"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/pref_bg_tiles_zone_show"/>
+    <Button
+      android:id="@+id/zone_update"
+      style="@style/Widget.MaterialComponents.Button.TextButton"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/pref_bg_tiles_zone_update"/>
+    <Button
+      android:id="@+id/zone_delete"
+      style="@style/Widget.MaterialComponents.Button.TextButton"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/pref_bg_tiles_zone_delete"/>
+  </LinearLayout>
+</LinearLayout>

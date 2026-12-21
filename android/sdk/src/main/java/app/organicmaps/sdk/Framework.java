@@ -208,13 +208,29 @@ public class Framework
   // Maximum source zoom of the tiles server (1..19); deeper map zooms upscale the tile of this zoom.
   public static native void nativeSetBackgroundTilesMaxZoom(int maxZoom);
   public static native int nativeGetBackgroundTilesMaxZoom();
-  // Offline prefetch of the area shown on the map into the tiles cache.
+  // Offline download of the area shown on the map, kept as a named zone in the offline store.
   public static native long nativeCountBackgroundTilesForPrefetch();
-  public static native boolean nativeStartBackgroundTilesPrefetch();
+  public static native boolean nativeStartBackgroundTilesZoneDownload(@NonNull String name);
   public static native void nativeCancelBackgroundTilesPrefetch();
-  // {state, total, done, failed, bytes}; state: 0 idle, 1 running, 2 finished, 3 cancelled, 4 cache full.
+  // {state, total, done, failed, bytes}; state: 0 idle, 1 running, 2 finished, 3 cancelled, 4 storage full.
   @NonNull
   public static native long[] nativeGetBackgroundTilesPrefetchProgress();
+  // Downloaded zones, one tab-separated string each: id, minZoom, maxZoom, tiles, storedTiles, bytes,
+  // time (seconds), currentSource (0/1), downloading (0/1), name.
+  @NonNull
+  public static native String[] nativeGetBackgroundTilesZones();
+  // Refreshes a complete zone, completes an incomplete one.
+  public static native boolean nativeUpdateBackgroundTilesZone(int id);
+  // Bytes freed, -1 if refused (a download runs). Slow: call it off the UI thread.
+  public static native long nativeDeleteBackgroundTilesZone(int id);
+  public static native boolean nativeShowBackgroundTilesZone(int id);
+  // Nearest locality to lat/lon, e.g. nativeGetScreenRectCenter() read on the UI thread ("" if none).
+  // Reads map data: call it off the UI thread.
+  @NonNull
+  public static native String nativeGetBackgroundTilesZoneSuggestedName(double lat, double lon);
+  // {offline store bytes, free bytes on the phone}. Off the UI thread.
+  @NonNull
+  public static native long[] nativeGetBackgroundTilesOfflineUsage();
   public static native ParsedSearchRequest nativeGetParsedSearchRequest();
   public static native @Nullable String nativeGetParsedAppName();
   public static native @Nullable String nativeGetParsedOAuth2Code();

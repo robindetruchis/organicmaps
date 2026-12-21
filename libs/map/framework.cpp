@@ -3,6 +3,7 @@
 #include "map/benchmark_tools.hpp"
 #include "map/gps_tracker.hpp"
 #include "map/place_page_info.hpp"
+#include "map/raster_offline_zones.hpp"
 #include "map/raster_tile_provider.hpp"
 #include "map/relation_track.hpp"
 #include "map/track_mark.hpp"
@@ -11,6 +12,7 @@
 #include "routing/route.hpp"
 #include "routing/speed_camera_prohibition.hpp"
 
+#include "search/city_finder.hpp"
 #include "search/editor_delegate.hpp"
 #include "search/engine.hpp"
 #include "search/locality_finder.hpp"
@@ -72,6 +74,7 @@
 #include "std/target_os.hpp"
 
 #include <algorithm>
+#include <chrono>
 
 using namespace location;
 using namespace routing;
@@ -342,6 +345,10 @@ Framework::Framework(FrameworkParams const & params, bool loadMaps)
   , m_descriptionsLoader(std::make_unique<descriptions::Loader>(m_featuresFetcher.GetDataSource()))
   , m_selectionProcessor(*this)
 {
+  // Downloaded areas of the background tiles: same folder as RasterTileProvider's offline store.
+  m_offlineZones = std::make_unique<RasterOfflineZones>(GetPlatform().WritableDir() +
+                                                        RasterTileProvider::Params().m_offlineSubdir + "/");
+
   // Editor should be initialized from the main thread to set its ThreadChecker.
   // However, search calls editor upon initialization thus setting the lazy editor's ThreadChecker
   // to a wrong thread. So editor should be initialiazed before serach.
@@ -3166,12 +3173,127 @@ uint64_t Framework::CountBackgroundTilesForPrefetch() const
   return RasterTileProvider::CountPrefetchTiles(GetCurrentViewport(), minZoom, maxZoom);
 }
 
-bool Framework::StartBackgroundTilesPrefetch()
+namespace
 {
-  if (!m_rasterTileProvider || !IsBackgroundTilesEnabled())
+// Callback of a zone download, run on the prefetch thread when it ends (cancelled or not): records
+// what the area holds, then clears the "downloading" mark.
+RasterTileProvider::TPrefetchDoneFn MakeZoneDoneFn(RasterOfflineZones & zones, std::atomic<uint32_t> & downloading,
+                                                   uint32_t zoneId)
+{
+  return [&zones, &downloading, zoneId](RasterTileProvider::PrefetchResult const & result)
+  {
+    if (auto zone = zones.Get(zoneId))
+    {
+      zone->m_sourceKey = result.m_sourceKey;
+      zone->m_minZoom = result.m_minZoom;
+      zone->m_maxZoom = result.m_maxZoom;
+      zone->m_tiles = result.m_tiles;
+      zone->m_storedTiles = result.m_storedTiles;
+      zone->m_bytes = result.m_bytes;
+      zone->m_time = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+      zones.Update(*zone);
+    }
+    downloading = 0;
+  };
+}
+}  // namespace
+
+bool Framework::StartBackgroundTilesZoneDownload(std::string const & name)
+{
+  if (!m_rasterTileProvider || !IsBackgroundTilesEnabled() || m_bgTilesZoneDeleting)
     return false;
-  return m_rasterTileProvider->StartPrefetch(GetCurrentViewport(), kBackgroundTilesPrefetchMinZoom,
-                                             static_cast<int>(GetBackgroundTilesMaxZoom()));
+  m2::RectD const rect = GetCurrentViewport();
+  auto const [minZoom, maxZoom] = m_rasterTileProvider->GetPrefetchZooms(
+      kBackgroundTilesPrefetchMinZoom, static_cast<int>(GetBackgroundTilesMaxZoom()));
+  if (minZoom > maxZoom)
+    return false;
+
+  // Recorded before the download starts, so an interrupted one still shows (as incomplete).
+  RasterOfflineZones::Zone zone;
+  zone.m_name = RasterOfflineZones::CleanName(name);
+  if (zone.m_name.empty())
+    zone.m_name = "Zone";
+  zone.m_sourceKey = RasterTileProvider::SourceKey(GetBackgroundTilesURL());
+  zone.m_rect = rect;
+  zone.m_minZoom = minZoom;
+  zone.m_maxZoom = maxZoom;
+  zone.m_tiles = RasterTileProvider::CountPrefetchTiles(rect, minZoom, maxZoom);
+  uint32_t const id = m_offlineZones->Add(zone);
+  if (id == 0)
+    return false;
+
+  m_bgTilesDownloadingZone = id;
+  if (!m_rasterTileProvider->StartPrefetch(rect, minZoom, maxZoom, false /* overwrite */,
+                                           MakeZoneDoneFn(*m_offlineZones, m_bgTilesDownloadingZone, id)))
+  {
+    m_bgTilesDownloadingZone = 0;
+    m_offlineZones->Remove(id);  // nothing was downloaded for it
+    return false;
+  }
+  return true;
+}
+
+std::vector<Framework::BackgroundTilesZone> Framework::GetBackgroundTilesZones() const
+{
+  std::string const currentSource = RasterTileProvider::SourceKey(GetBackgroundTilesURL());
+  uint32_t const downloading = m_bgTilesDownloadingZone;
+  std::vector<BackgroundTilesZone> res;
+  for (auto const & z : m_offlineZones->List())
+  {
+    res.push_back({z.m_id, z.m_name, z.m_minZoom, z.m_maxZoom, z.m_tiles, z.m_storedTiles, z.m_bytes, z.m_time,
+                   z.m_sourceKey == currentSource, z.m_id == downloading});
+  }
+  return res;
+}
+
+bool Framework::UpdateBackgroundTilesZone(uint32_t id)
+{
+  if (!m_rasterTileProvider || !IsBackgroundTilesEnabled() || m_bgTilesZoneDeleting)
+    return false;
+  auto const zone = m_offlineZones->Get(id);
+  // Its tiles must come from the address set now: the store folder is per address.
+  if (!zone || zone->m_sourceKey != RasterTileProvider::SourceKey(GetBackgroundTilesURL()))
+    return false;
+  bool const overwrite = zone->m_storedTiles >= zone->m_tiles;  // complete: refresh; else: complete it
+  m_bgTilesDownloadingZone = id;
+  if (!m_rasterTileProvider->StartPrefetch(zone->m_rect, zone->m_minZoom, zone->m_maxZoom, overwrite,
+                                           MakeZoneDoneFn(*m_offlineZones, m_bgTilesDownloadingZone, id)))
+  {
+    m_bgTilesDownloadingZone = 0;
+    return false;
+  }
+  return true;
+}
+
+std::optional<uint64_t> Framework::DeleteBackgroundTilesZone(uint32_t id)
+{
+  if (m_bgTilesDownloadingZone != 0 || m_bgTilesZoneDeleting.exchange(true))
+    return {};
+  auto const freed = m_offlineZones->Remove(id);
+  m_bgTilesZoneDeleting = false;
+  return freed;
+}
+
+bool Framework::ShowBackgroundTilesZone(uint32_t id)
+{
+  auto const zone = m_offlineZones->Get(id);
+  if (!zone || !m_drapeEngine)
+    return false;
+  ShowRect(zone->m_rect, false /* animation */);
+  return true;
+}
+
+std::string Framework::GetBackgroundTilesZoneSuggestedName(m2::PointD const & point) const
+{
+  search::CityFinder finder(m_featuresFetcher.GetDataSource());
+  return finder.GetCityReadableName(point);
+}
+
+Framework::BackgroundTilesOfflineUsage Framework::GetBackgroundTilesOfflineUsage() const
+{
+  return {m_offlineZones->ComputeStoreBytes(), m_offlineZones->GetFreeBytes()};
 }
 
 void Framework::CancelBackgroundTilesPrefetch()

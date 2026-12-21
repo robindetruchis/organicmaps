@@ -232,13 +232,13 @@
     <!-- Settings «Satellite Imagery»: title of the offline download section -->
     <string name="pref_bg_tiles_prefetch_title">Hors ligne</string>
     <!-- Settings «Satellite Imagery»: explains the offline download of the area shown on the map -->
-    <string name="pref_bg_tiles_prefetch_summary">Télécharge les tuiles de la zone affichée sur la carte, du zoom 6 au zoom maximal des tuiles, pour l\'afficher sans réseau. Le téléchargement s\'arrête quand la taille du cache est atteinte.</string>
+    <string name="pref_bg_tiles_prefetch_summary">Télécharge les tuiles de la zone affichée sur la carte, du zoom 6 au zoom maximal des tuiles, et les garde jusqu\'à ce que vous supprimiez la zone, quelle que soit la taille du cache. Le téléchargement s\'arrête avant que le téléphone soit plein.</string>
     <!-- Settings «Satellite Imagery»: button that starts the offline download -->
     <string name="pref_bg_tiles_prefetch_start">Télécharger la zone affichée</string>
     <!-- Settings «Satellite Imagery»: button that stops the running offline download -->
     <string name="pref_bg_tiles_prefetch_cancel">Annuler le téléchargement</string>
     <!-- Settings «Satellite Imagery»: confirmation before the download; %1$d tiles, zooms 6 to %2$d -->
-    <string name="pref_bg_tiles_prefetch_confirm">%1$d tuiles à télécharger (zooms 6 à %2$d). Continuer ?</string>
+    <string name="pref_bg_tiles_prefetch_confirm">%1$d tuiles à télécharger (zooms 6 à %2$d).\nZones téléchargées : %3$s · libre sur le téléphone : %4$s.</string>
     <!-- Settings «Satellite Imagery»: the area holds more tiles than allowed; %1$d tiles, %2$d maximum -->
     <string name="pref_bg_tiles_prefetch_too_many">%1$d tuiles : la zone est trop grande (maximum %2$d). Zoomez sur la carte ou baissez le zoom maximal des tuiles.</string>
     <!-- Settings «Satellite Imagery»: the download cannot start (layer off, no URL, or nothing to fetch) -->
@@ -250,7 +250,25 @@
     <!-- Settings «Satellite Imagery»: download cancelled; %1$d done, %2$d total -->
     <string name="pref_bg_tiles_prefetch_cancelled">Annulé après %1$d / %2$d tuiles</string>
     <!-- Settings «Satellite Imagery»: download stopped because the cache is full; %1$d done, %2$d total -->
-    <string name="pref_bg_tiles_prefetch_cache_full">Arrêté, cache plein après %1$d / %2$d tuiles. Augmentez la taille du cache ou téléchargez une zone plus petite.</string>
+    <string name="pref_bg_tiles_prefetch_cache_full">Arrêté après %1$d / %2$d tuiles : le téléphone est presque plein. Libérez de la place ou téléchargez une zone plus petite.</string>
+    <string name="pref_bg_tiles_offline_usage">Zones téléchargées : %1$s · libre sur le téléphone : %2$s</string>
+    <string name="pref_bg_tiles_zones_title">Zones téléchargées</string>
+    <string name="pref_bg_tiles_zones_empty">Aucune zone téléchargée.</string>
+    <string name="pref_bg_tiles_zone_name_hint">Nom de la zone</string>
+    <string name="pref_bg_tiles_zone_default_name">Zone du %1$s</string>
+    <string name="pref_bg_tiles_zone_details">%1$s · %2$s · zooms %3$d à %4$d</string>
+    <string name="pref_bg_tiles_zone_never_finished">téléchargement non terminé</string>
+    <string name="pref_bg_tiles_zone_incomplete">%1$d tuiles manquantes : Mettre à jour complète la zone.</string>
+    <string name="pref_bg_tiles_zone_other_source">Téléchargée depuis une autre adresse de tuiles : visible seulement avec cette adresse.</string>
+    <string name="pref_bg_tiles_zone_downloading">Téléchargement en cours…</string>
+    <string name="pref_bg_tiles_zone_show">Afficher</string>
+    <string name="pref_bg_tiles_zone_update">Mettre à jour</string>
+    <string name="pref_bg_tiles_zone_delete">Supprimer</string>
+    <string name="pref_bg_tiles_zone_refresh_confirm">Retélécharger les %1$d tuiles de « %2$s » ?</string>
+    <string name="pref_bg_tiles_zone_complete_confirm">Télécharger les %1$d tuiles manquantes de « %2$s » ?</string>
+    <string name="pref_bg_tiles_zone_delete_confirm">Supprimer « %1$s » ? Les tuiles partagées avec une autre zone sont conservées.</string>
+    <string name="pref_bg_tiles_zone_deleted">« %1$s » supprimée : %2$s libérés.</string>
+    <string name="pref_bg_tiles_zone_busy">Attendez la fin du téléchargement en cours.</string>
     <!-- Settings «Route» category: «Tts enabled» title -->
     <string name="pref_tts_enable_title">Instructions vocales</string>
     <!-- Settings «Route» category: «Tts announce street names» title -->

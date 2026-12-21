@@ -232,13 +232,13 @@
     <!-- Settings «Satellite Imagery»: title of the offline download section -->
     <string name="pref_bg_tiles_prefetch_title">Offline</string>
     <!-- Settings «Satellite Imagery»: explains the offline download of the area shown on the map -->
-    <string name="pref_bg_tiles_prefetch_summary">Downloads the tiles of the area shown on the map, from zoom 6 to the maximum tile zoom, so it displays without network. The download stops when the cache size is reached.</string>
+    <string name="pref_bg_tiles_prefetch_summary">Downloads the tiles of the area shown on the map, from zoom 6 to the maximum tile zoom, and keeps them until you delete the area, whatever the cache size. The download stops before the phone runs out of space.</string>
     <!-- Settings «Satellite Imagery»: button that starts the offline download -->
     <string name="pref_bg_tiles_prefetch_start">Download the displayed area</string>
     <!-- Settings «Satellite Imagery»: button that stops the running offline download -->
     <string name="pref_bg_tiles_prefetch_cancel">Cancel the download</string>
     <!-- Settings «Satellite Imagery»: confirmation before the download; %1$d tiles, zooms 6 to %2$d -->
-    <string name="pref_bg_tiles_prefetch_confirm">%1$d tiles to download (zooms 6 to %2$d). Continue?</string>
+    <string name="pref_bg_tiles_prefetch_confirm">%1$d tiles to download (zooms 6 to %2$d).\nDownloaded areas: %3$s · free on the phone: %4$s.</string>
     <!-- Settings «Satellite Imagery»: the area holds more tiles than allowed; %1$d tiles, %2$d maximum -->
     <string name="pref_bg_tiles_prefetch_too_many">%1$d tiles: the area is too large (maximum %2$d). Zoom in on the map or lower the maximum tile zoom.</string>
     <!-- Settings «Satellite Imagery»: the download cannot start (layer off, no URL, or nothing to fetch) -->
@@ -250,7 +250,25 @@
     <!-- Settings «Satellite Imagery»: download cancelled; %1$d done, %2$d total -->
     <string name="pref_bg_tiles_prefetch_cancelled">Cancelled after %1$d / %2$d tiles</string>
     <!-- Settings «Satellite Imagery»: download stopped because the cache is full; %1$d done, %2$d total -->
-    <string name="pref_bg_tiles_prefetch_cache_full">Stopped, cache full after %1$d / %2$d tiles. Increase the cache size or download a smaller area.</string>
+    <string name="pref_bg_tiles_prefetch_cache_full">Stopped after %1$d / %2$d tiles: the phone is almost full. Free some space or download a smaller area.</string>
+    <string name="pref_bg_tiles_offline_usage">Downloaded areas: %1$s · free on the phone: %2$s</string>
+    <string name="pref_bg_tiles_zones_title">Downloaded areas</string>
+    <string name="pref_bg_tiles_zones_empty">No downloaded area yet.</string>
+    <string name="pref_bg_tiles_zone_name_hint">Area name</string>
+    <string name="pref_bg_tiles_zone_default_name">Area of %1$s</string>
+    <string name="pref_bg_tiles_zone_details">%1$s · %2$s · zooms %3$d to %4$d</string>
+    <string name="pref_bg_tiles_zone_never_finished">download not finished</string>
+    <string name="pref_bg_tiles_zone_incomplete">%1$d tiles missing: Update completes the area.</string>
+    <string name="pref_bg_tiles_zone_other_source">Downloaded from another tiles address: shown only with that address.</string>
+    <string name="pref_bg_tiles_zone_downloading">Downloading…</string>
+    <string name="pref_bg_tiles_zone_show">Show</string>
+    <string name="pref_bg_tiles_zone_update">Update</string>
+    <string name="pref_bg_tiles_zone_delete">Delete</string>
+    <string name="pref_bg_tiles_zone_refresh_confirm">Download the %1$d tiles of “%2$s” again?</string>
+    <string name="pref_bg_tiles_zone_complete_confirm">Download the %1$d missing tiles of “%2$s”?</string>
+    <string name="pref_bg_tiles_zone_delete_confirm">Delete “%1$s”? Tiles shared with another area are kept.</string>
+    <string name="pref_bg_tiles_zone_deleted">“%1$s” deleted: %2$s freed.</string>
+    <string name="pref_bg_tiles_zone_busy">Wait for the current download to end.</string>
     <!-- Settings «Route» category: «Tts enabled» title -->
     <string name="pref_tts_enable_title">Voice Instructions</string>
     <!-- Settings «Route» category: «Tts announce street names» title -->

@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.view.ViewCompat
@@ -13,16 +14,24 @@ import androidx.core.widget.doAfterTextChanged
 import app.organicmaps.R
 import app.organicmaps.base.BaseMwmFragment
 import app.organicmaps.sdk.Framework
+import app.organicmaps.sdk.util.concurrency.ThreadPool
+import app.organicmaps.sdk.util.concurrency.UiThread
 import app.organicmaps.util.WindowInsetUtils.ScrollableContentInsetsListener
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import java.text.DateFormat
+import java.util.Date
 
 // Settings sub-screen for the custom raster background tiles (XYZ {z}/{x}/{y} source).
 // Values are persisted in the C++ core (not SharedPreferences); the layer is rendered when the
 // "enabled" switch is on. Edits are applied together in onPause() when the user leaves the screen,
 // or right before an offline download, which uses the values shown here.
+//
+// Offline: "Download the displayed area" saves the area as a named zone in the offline store, which
+// the cache never evicts. The zones are listed below it (Show / Update / Delete), with the space used
+// by all of them and the free space on the phone.
 class BgTilesSettingsFragment : BaseMwmFragment() {
 
     private lateinit var enabledSwitch: SwitchCompat
@@ -36,6 +45,31 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
     private lateinit var maxZoomLabel: TextView
     private lateinit var prefetchButton: Button
     private lateinit var prefetchStatus: TextView
+    private lateinit var offlineUsage: TextView
+    private lateinit var zonesContainer: LinearLayout
+    private lateinit var zonesEmpty: TextView
+
+    // A zone deletion runs on a worker thread: no other zone action meanwhile.
+    private var deleting = false
+    // Last download state seen by the poller, to refresh the zone list when a download ends.
+    private var wasRunning = false
+
+    // A downloaded zone, parsed from Framework.nativeGetBackgroundTilesZones.
+    private data class Zone(
+        val id: Int,
+        val minZoom: Int,
+        val maxZoom: Int,
+        val tiles: Long,
+        val storedTiles: Long,
+        val bytes: Long,
+        val timeSec: Long,
+        val currentSource: Boolean,
+        val downloading: Boolean,
+        val name: String,
+    ) {
+        val complete: Boolean
+            get() = storedTiles >= tiles
+    }
 
     private val currentUrl: String
         get() = urlField.text.toString().trim()
@@ -50,7 +84,13 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
     // The download itself runs in the core and goes on when the screen is closed.
     private val progressPoller = object : Runnable {
         override fun run() {
-            if (refreshPrefetchStatus()) {
+            val running = refreshPrefetchStatus()
+            if (running != wasRunning) {
+                // A download started or ended: its zone row and the used space changed.
+                wasRunning = running
+                refreshZones()
+            }
+            if (running) {
                 view?.postDelayed(this, PROGRESS_POLL_MS)
             }
         }
@@ -75,6 +115,9 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
         maxZoomLabel = view.findViewById(R.id.bg_tiles_max_zoom_value)
         prefetchButton = view.findViewById(R.id.bg_tiles_prefetch)
         prefetchStatus = view.findViewById(R.id.bg_tiles_prefetch_status)
+        offlineUsage = view.findViewById(R.id.bg_tiles_offline_usage)
+        zonesContainer = view.findViewById(R.id.bg_tiles_zones)
+        zonesEmpty = view.findViewById(R.id.bg_tiles_zones_empty)
 
         // Initial values come from the core; on configuration change Android's view-state restore
         // overlays the in-flight UI values on top of these, which is the intended behavior.
@@ -111,6 +154,8 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
     override fun onResume() {
         super.onResume()
         // Show the state of a download started earlier (it may still run, or have ended meanwhile).
+        wasRunning = isPrefetchRunning()
+        refreshZones()
         view?.removeCallbacks(progressPoller)
         view?.post(progressPoller)
     }
@@ -149,11 +194,16 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
         urlInputLayout.error = if (isConfigValid) null else getString(R.string.pref_bg_tiles_url_error)
     }
 
-    // Start (after a confirmation showing the tile count) or cancel the offline download.
+    // Start (after a confirmation showing the tile count, the space and the zone name) or cancel the
+    // offline download.
     private fun onPrefetchClicked() {
         if (isPrefetchRunning()) {
             Framework.nativeCancelBackgroundTilesPrefetch()
             refreshPrefetchStatus()
+            return
+        }
+        if (deleting) {
+            showStatus(getString(R.string.pref_bg_tiles_zone_busy))
             return
         }
 
@@ -170,21 +220,229 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
             return
         }
 
+        // The locality name and the used space need map data and a scan of the store: off the UI thread.
+        // The viewport is only read here, on the UI thread.
+        val center = Framework.nativeGetScreenRectCenter()
+        ThreadPool.getWorker().execute {
+            val suggestedName = Framework.nativeGetBackgroundTilesZoneSuggestedName(center[0], center[1])
+            val usage = Framework.nativeGetBackgroundTilesOfflineUsage()
+            UiThread.run {
+                if (isAdded) {
+                    showDownloadDialog(tileCount, suggestedName, usage[0], usage[1])
+                }
+            }
+        }
+    }
+
+    private fun showDownloadDialog(tileCount: Long, suggestedName: String, usedBytes: Long, freeBytes: Long) {
+        val content = layoutInflater.inflate(R.layout.dialog_bg_tiles_zone_name, null)
+        content.findViewById<TextView>(R.id.zone_dialog_message).text = getString(
+            R.string.pref_bg_tiles_prefetch_confirm,
+            tileCount,
+            maxZoomSlider.value.toInt(),
+            Formatter.formatShortFileSize(requireContext(), usedBytes),
+            Formatter.formatShortFileSize(requireContext(), freeBytes),
+        )
+        // Prefilled with the nearest locality, or the date; the user names the zone as they like.
+        val defaultName = getString(
+            R.string.pref_bg_tiles_zone_default_name,
+            DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date()),
+        )
+        val nameField = content.findViewById<TextInputEditText>(R.id.zone_dialog_name)
+        nameField.setText(suggestedName.ifBlank { defaultName })
+        nameField.selectAll()
+
         MaterialAlertDialogBuilder(requireActivity(), R.style.MwmTheme_AlertDialog)
             .setTitle(R.string.pref_bg_tiles_prefetch_start)
-            .setMessage(getString(R.string.pref_bg_tiles_prefetch_confirm, tileCount, maxZoomSlider.value.toInt()))
-            .setPositiveButton(R.string.download) { _, _ -> startPrefetch() }
+            .setView(content)
+            .setPositiveButton(R.string.download) { _, _ ->
+                startZoneDownload(nameField.text.toString().trim().ifEmpty { defaultName })
+            }
             .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun startPrefetch() {
-        if (!Framework.nativeStartBackgroundTilesPrefetch()) {
+    private fun startZoneDownload(name: String) {
+        if (!Framework.nativeStartBackgroundTilesZoneDownload(name)) {
             showStatus(getString(R.string.pref_bg_tiles_prefetch_unavailable))
             return
         }
+        startPolling()
+    }
+
+    private fun startPolling() {
         view?.removeCallbacks(progressPoller)
         view?.post(progressPoller)
+    }
+
+    // ---- Downloaded zones ----
+
+    // Rebuilds the zone rows from the core (fast: the list is in memory), then the used space.
+    private fun refreshZones() {
+        if (!isAdded) {
+            return
+        }
+        val zones = Framework.nativeGetBackgroundTilesZones().mapNotNull { parseZone(it) }
+        zonesContainer.removeAllViews()
+        zonesEmpty.visibility = if (zones.isEmpty()) View.VISIBLE else View.GONE
+        val busy = isPrefetchRunning() || deleting
+        for (zone in zones) {
+            zonesContainer.addView(makeZoneRow(zone, busy))
+        }
+        refreshUsage()
+    }
+
+    // "id \t minZoom \t maxZoom \t tiles \t storedTiles \t bytes \t time \t currentSource \t downloading \t name"
+    private fun parseZone(row: String): Zone? {
+        val f = row.split('\t', limit = 10)
+        if (f.size != 10) {
+            return null
+        }
+        return try {
+            Zone(
+                id = f[0].toInt(),
+                minZoom = f[1].toInt(),
+                maxZoom = f[2].toInt(),
+                tiles = f[3].toLong(),
+                storedTiles = f[4].toLong(),
+                bytes = f[5].toLong(),
+                timeSec = f[6].toLong(),
+                currentSource = f[7] == "1",
+                downloading = f[8] == "1",
+                name = f[9],
+            )
+        } catch (e: NumberFormatException) {
+            null
+        }
+    }
+
+    private fun makeZoneRow(zone: Zone, busy: Boolean): View {
+        val row = layoutInflater.inflate(R.layout.item_bg_tiles_zone, zonesContainer, false)
+        row.findViewById<TextView>(R.id.zone_name).text = zone.name
+
+        val date = if (zone.timeSec > 0) {
+            DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(zone.timeSec * 1000))
+        } else {
+            getString(R.string.pref_bg_tiles_zone_never_finished)
+        }
+        val lines = mutableListOf(
+            getString(
+                R.string.pref_bg_tiles_zone_details,
+                Formatter.formatShortFileSize(requireContext(), zone.bytes),
+                date,
+                zone.minZoom,
+                zone.maxZoom,
+            ),
+        )
+        when {
+            zone.downloading -> lines.add(getString(R.string.pref_bg_tiles_zone_downloading))
+            !zone.complete -> lines.add(getString(R.string.pref_bg_tiles_zone_incomplete, zone.tiles - zone.storedTiles))
+        }
+        if (!zone.currentSource) {
+            lines.add(getString(R.string.pref_bg_tiles_zone_other_source))
+        }
+        row.findViewById<TextView>(R.id.zone_details).text = lines.joinToString("\n")
+
+        row.findViewById<Button>(R.id.zone_show).setOnClickListener { onShowZone(zone) }
+        row.findViewById<Button>(R.id.zone_update).apply {
+            // Its tiles come from the address they were downloaded from.
+            isEnabled = !busy && zone.currentSource
+            setOnClickListener { onUpdateZone(zone) }
+        }
+        row.findViewById<Button>(R.id.zone_delete).apply {
+            isEnabled = !busy
+            setOnClickListener { onDeleteZone(zone) }
+        }
+        return row
+    }
+
+    // Used space (scan of the store) and free space, off the UI thread.
+    private fun refreshUsage() {
+        ThreadPool.getWorker().execute {
+            val usage = Framework.nativeGetBackgroundTilesOfflineUsage()
+            UiThread.run {
+                if (isAdded) {
+                    offlineUsage.text = getString(
+                        R.string.pref_bg_tiles_offline_usage,
+                        Formatter.formatShortFileSize(requireContext(), usage[0]),
+                        Formatter.formatShortFileSize(requireContext(), usage[1]),
+                    )
+                }
+            }
+        }
+    }
+
+    // Back to the map, framed on the zone.
+    private fun onShowZone(zone: Zone) {
+        applySettings()
+        if (Framework.nativeShowBackgroundTilesZone(zone.id)) {
+            requireActivity().finish()
+        }
+    }
+
+    private fun onUpdateZone(zone: Zone) {
+        if (isPrefetchRunning() || deleting) {
+            showStatus(getString(R.string.pref_bg_tiles_zone_busy))
+            return
+        }
+        // Same address and maximum zoom as shown here.
+        applySettings()
+        val message = if (zone.complete) {
+            getString(R.string.pref_bg_tiles_zone_refresh_confirm, zone.tiles, zone.name)
+        } else {
+            getString(R.string.pref_bg_tiles_zone_complete_confirm, zone.tiles - zone.storedTiles, zone.name)
+        }
+        MaterialAlertDialogBuilder(requireActivity(), R.style.MwmTheme_AlertDialog)
+            .setTitle(R.string.pref_bg_tiles_zone_update)
+            .setMessage(message)
+            .setPositiveButton(R.string.download) { _, _ ->
+                if (Framework.nativeUpdateBackgroundTilesZone(zone.id)) {
+                    startPolling()
+                } else {
+                    showStatus(getString(R.string.pref_bg_tiles_prefetch_unavailable))
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun onDeleteZone(zone: Zone) {
+        if (isPrefetchRunning() || deleting) {
+            showStatus(getString(R.string.pref_bg_tiles_zone_busy))
+            return
+        }
+        MaterialAlertDialogBuilder(requireActivity(), R.style.MwmTheme_AlertDialog)
+            .setTitle(R.string.pref_bg_tiles_zone_delete)
+            .setMessage(getString(R.string.pref_bg_tiles_zone_delete_confirm, zone.name))
+            .setPositiveButton(R.string.pref_bg_tiles_zone_delete) { _, _ -> deleteZone(zone) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    // A large zone has many files: deleted on a worker thread, the rows disabled meanwhile.
+    private fun deleteZone(zone: Zone) {
+        deleting = true
+        refreshZones()
+        ThreadPool.getWorker().execute {
+            val freed = Framework.nativeDeleteBackgroundTilesZone(zone.id)
+            UiThread.run {
+                deleting = false
+                if (isAdded) {
+                    showStatus(
+                        if (freed < 0) {
+                            getString(R.string.pref_bg_tiles_zone_busy)
+                        } else {
+                            getString(
+                                R.string.pref_bg_tiles_zone_deleted,
+                                zone.name,
+                                Formatter.formatShortFileSize(requireContext(), freed),
+                            )
+                        },
+                    )
+                    refreshZones()
+                }
+            }
+        }
     }
 
     private fun isPrefetchRunning(): Boolean =
@@ -213,7 +471,7 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
             STATE_RUNNING -> getString(R.string.pref_bg_tiles_prefetch_progress, done, total, size, failed)
             STATE_FINISHED -> getString(R.string.pref_bg_tiles_prefetch_done, done, size, failed)
             STATE_CANCELLED -> getString(R.string.pref_bg_tiles_prefetch_cancelled, done, total)
-            STATE_CACHE_FULL -> getString(R.string.pref_bg_tiles_prefetch_cache_full, done, total)
+            STATE_STORAGE_FULL -> getString(R.string.pref_bg_tiles_prefetch_cache_full, done, total)
             else -> null
         }
         if (status != null) {
@@ -232,7 +490,7 @@ class BgTilesSettingsFragment : BaseMwmFragment() {
         const val STATE_RUNNING = 1
         const val STATE_FINISHED = 2
         const val STATE_CANCELLED = 3
-        const val STATE_CACHE_FULL = 4
+        const val STATE_STORAGE_FULL = 4
 
         // Same limit as RasterTileProvider::kMaxPrefetchTiles: larger areas are refused by the core.
         const val MAX_PREFETCH_TILES = 100_000L

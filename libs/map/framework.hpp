@@ -89,6 +89,7 @@ class Loader;
 // #define FIXED_LOCATION
 
 class RasterTileProvider;
+class RasterOfflineZones;
 
 struct FrameworkParams
 {
@@ -169,6 +170,12 @@ protected:
   drape_ptr<df::DrapeEngine> m_drapeEngine;
   double m_fontScaleFactor = 1.0;
 
+  // Downloaded areas of the raster background tiles. Declared before m_rasterTileProvider: the
+  // provider's destructor ends a running download, whose callback still records it here.
+  std::unique_ptr<RasterOfflineZones> m_offlineZones;
+  // Zone being downloaded (0: none), and whether a zone deletion runs (no download meanwhile).
+  std::atomic<uint32_t> m_bgTilesDownloadingZone{0};
+  std::atomic<bool> m_bgTilesZoneDeleting{false};
   // POC source of raster background tiles (see tileBackgroundReadFn in CreateDrapeEngine).
   std::unique_ptr<RasterTileProvider> m_rasterTileProvider;
 
@@ -788,13 +795,14 @@ public:
   void SetBackgroundTilesMaxZoom(uint32_t maxZoom);
   static uint32_t GetBackgroundTilesMaxZoom();
 
-  // Offline prefetch of the area shown on the map (the current viewport) into the tiles cache, for
-  // the source zooms kBackgroundTilesPrefetchMinZoom..GetBackgroundTilesMaxZoom(). Needs an active
-  // layer (enabled, with a URL). Progress is polled with GetBackgroundTilesPrefetchProgress.
+  // Offline download of the area shown on the map (the current viewport) into the offline store, for
+  // the source zooms kBackgroundTilesPrefetchMinZoom..GetBackgroundTilesMaxZoom(), recorded as a named
+  // zone (see RasterOfflineZones). Needs an active layer (enabled, with a URL). Progress is polled with
+  // GetBackgroundTilesPrefetchProgress; one download at a time.
   static int constexpr kBackgroundTilesPrefetchMinZoom = 6;
   struct BackgroundTilesPrefetchProgress
   {
-    int m_state = 0;  // RasterTileProvider::PrefetchState: 0 idle, 1 running, 2 finished, 3 cancelled, 4 cache full
+    int m_state = 0;  // RasterTileProvider::PrefetchState: 0 idle, 1 running, 2 finished, 3 cancelled, 4 storage full
     uint64_t m_total = 0;
     uint64_t m_done = 0;
     uint64_t m_failed = 0;
@@ -802,10 +810,45 @@ public:
   };
   // Tile count of the viewport prefetch, to confirm with the user before starting it.
   uint64_t CountBackgroundTilesForPrefetch() const;
-  // Returns false when no provider is active, a prefetch is running, or the area is empty or too large.
-  bool StartBackgroundTilesPrefetch();
+  // Downloads the displayed area as a new zone called name. Returns false when no provider is active,
+  // a download or a deletion runs, or the area is empty or too large.
+  bool StartBackgroundTilesZoneDownload(std::string const & name);
   void CancelBackgroundTilesPrefetch();
   BackgroundTilesPrefetchProgress GetBackgroundTilesPrefetchProgress() const;
+
+  // A downloaded area, as the settings list shows it.
+  struct BackgroundTilesZone
+  {
+    uint32_t m_id = 0;
+    std::string m_name;
+    int m_minZoom = 0;
+    int m_maxZoom = 0;
+    uint64_t m_tiles = 0;        // tiles in the area
+    uint64_t m_storedTiles = 0;  // of which on disk (fewer: incomplete, "Update" completes it)
+    uint64_t m_bytes = 0;
+    int64_t m_time = 0;           // end of the last download, seconds since the epoch; 0 = never ended
+    bool m_currentSource = false;  // downloaded from the tiles address set now (else not shown on the map)
+    bool m_downloading = false;
+  };
+  std::vector<BackgroundTilesZone> GetBackgroundTilesZones() const;
+  // Downloads a zone again from the current address: a complete zone is refreshed (every tile
+  // replaced), an incomplete one completed (missing tiles only). Same refusals as the download.
+  bool UpdateBackgroundTilesZone(uint32_t id);
+  // Deletes a zone and its tiles that no other zone uses; returns the bytes freed. Refused (nothing)
+  // while a download runs. Slow for a large zone: call it off the UI thread.
+  std::optional<uint64_t> DeleteBackgroundTilesZone(uint32_t id);
+  // Moves the map onto the zone. False if there is no such zone or no map yet.
+  bool ShowBackgroundTilesZone(uint32_t id);
+  // Name of the locality nearest to a mercator point ("" if none): the default zone name. Reads map
+  // data, so it may run off the UI thread; the point (the viewport center) is read on the UI thread.
+  std::string GetBackgroundTilesZoneSuggestedName(m2::PointD const & point) const;
+  struct BackgroundTilesOfflineUsage
+  {
+    uint64_t m_storeBytes = 0;  // every downloaded tile, all addresses
+    uint64_t m_freeBytes = 0;   // free space on the phone
+  };
+  // Stats every downloaded tile: call it off the UI thread.
+  BackgroundTilesOfflineUsage GetBackgroundTilesOfflineUsage() const;
 
   void SetLargeFontsSize(bool isLargeSize);
   // Multiplied on top of the SetLargeFontsSize (Large Fonts) factor.

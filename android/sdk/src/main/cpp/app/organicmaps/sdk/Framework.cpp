@@ -924,9 +924,61 @@ JNIEXPORT jlong Java_app_organicmaps_sdk_Framework_nativeCountBackgroundTilesFor
   return static_cast<jlong>(frm()->CountBackgroundTilesForPrefetch());
 }
 
-JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeStartBackgroundTilesPrefetch(JNIEnv *, jclass)
+// Downloads the displayed area as a new named zone (see Framework::StartBackgroundTilesZoneDownload).
+JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeStartBackgroundTilesZoneDownload(JNIEnv * env, jclass,
+                                                                                              jstring name)
 {
-  return static_cast<jboolean>(frm()->StartBackgroundTilesPrefetch());
+  return static_cast<jboolean>(frm()->StartBackgroundTilesZoneDownload(jni::ToNativeString(env, name)));
+}
+
+// Downloaded zones, one string each, tab-separated so the name (last, without tabs) needs no escaping:
+// id, minZoom, maxZoom, tiles, storedTiles, bytes, time (s), currentSource (0/1), downloading (0/1), name.
+JNIEXPORT jobjectArray Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesZones(JNIEnv * env, jclass)
+{
+  std::vector<std::string> rows;
+  for (auto const & z : frm()->GetBackgroundTilesZones())
+  {
+    rows.push_back(std::to_string(z.m_id) + '\t' + std::to_string(z.m_minZoom) + '\t' + std::to_string(z.m_maxZoom) +
+                   '\t' + std::to_string(z.m_tiles) + '\t' + std::to_string(z.m_storedTiles) + '\t' +
+                   std::to_string(z.m_bytes) + '\t' + std::to_string(z.m_time) + '\t' +
+                   (z.m_currentSource ? "1" : "0") + '\t' + (z.m_downloading ? "1" : "0") + '\t' + z.m_name);
+  }
+  return jni::ToJavaStringArray(env, rows);
+}
+
+JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeUpdateBackgroundTilesZone(JNIEnv *, jclass, jint id)
+{
+  return static_cast<jboolean>(frm()->UpdateBackgroundTilesZone(static_cast<uint32_t>(id)));
+}
+
+// Returns the bytes freed, or -1 when refused (a download runs) or there is no such zone. Slow: not on the UI thread.
+JNIEXPORT jlong Java_app_organicmaps_sdk_Framework_nativeDeleteBackgroundTilesZone(JNIEnv *, jclass, jint id)
+{
+  auto const freed = frm()->DeleteBackgroundTilesZone(static_cast<uint32_t>(id));
+  return freed ? static_cast<jlong>(*freed) : -1;
+}
+
+JNIEXPORT jboolean Java_app_organicmaps_sdk_Framework_nativeShowBackgroundTilesZone(JNIEnv *, jclass, jint id)
+{
+  return static_cast<jboolean>(frm()->ShowBackgroundTilesZone(static_cast<uint32_t>(id)));
+}
+
+// Locality nearest to lat/lon (from nativeGetScreenRectCenter), "" if none. Reads map data: not on the UI thread.
+JNIEXPORT jstring Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesZoneSuggestedName(JNIEnv * env, jclass,
+                                                                                            jdouble lat, jdouble lon)
+{
+  return jni::ToJavaString(env, frm()->GetBackgroundTilesZoneSuggestedName(mercator::FromLatLon(lat, lon)));
+}
+
+// Returns {offline store bytes, free bytes on the phone}. Stats every downloaded tile: not on the UI thread.
+JNIEXPORT jlongArray Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesOfflineUsage(JNIEnv * env, jclass)
+{
+  auto const usage = frm()->GetBackgroundTilesOfflineUsage();
+  jlong const values[] = {static_cast<jlong>(usage.m_storeBytes), static_cast<jlong>(usage.m_freeBytes)};
+  jlongArray result = env->NewLongArray(2);
+  if (result != nullptr)
+    env->SetLongArrayRegion(result, 0, 2, values);
+  return result;
 }
 
 JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeCancelBackgroundTilesPrefetch(JNIEnv *, jclass)
@@ -934,7 +986,7 @@ JNIEXPORT void Java_app_organicmaps_sdk_Framework_nativeCancelBackgroundTilesPre
   frm()->CancelBackgroundTilesPrefetch();
 }
 
-// Returns {state, total, done, failed, bytes}; state: 0 idle, 1 running, 2 finished, 3 cancelled, 4 cache full.
+// Returns {state, total, done, failed, bytes}; state: 0 idle, 1 running, 2 finished, 3 cancelled, 4 storage full.
 JNIEXPORT jlongArray Java_app_organicmaps_sdk_Framework_nativeGetBackgroundTilesPrefetchProgress(JNIEnv * env, jclass)
 {
   auto const p = frm()->GetBackgroundTilesPrefetchProgress();

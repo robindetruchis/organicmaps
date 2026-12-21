@@ -191,7 +191,7 @@
 
     <include layout="@layout/list_divider"/>
 
-    <!-- Offline prefetch of the area shown on the map into the tiles cache. -->
+    <!-- Offline download of the area shown on the map, kept as a named zone in the offline store. -->
     <LinearLayout
       android:layout_width="match_parent"
       android:layout_height="wrap_content"
@@ -228,6 +228,46 @@
         android:textAppearance="?android:attr/textAppearanceSmall"
         android:textColor="?android:attr/textColorSecondary"
         android:visibility="gone"/>
+      <!-- Space used by the downloaded areas and free space on the phone (computed off the UI thread). -->
+      <TextView
+        android:id="@+id/bg_tiles_offline_usage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="@dimen/margin_half"
+        android:textAppearance="?android:attr/textAppearanceSmall"
+        android:textColor="?android:attr/textColorSecondary"/>
+    </LinearLayout>
+
+    <include layout="@layout/list_divider"/>
+
+    <!-- Downloaded areas: one item_bg_tiles_zone row each, added by BgTilesSettingsFragment. -->
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical"
+      android:paddingStart="@dimen/margin_base"
+      android:paddingTop="@dimen/margin_half_plus"
+      android:paddingEnd="@dimen/margin_base"
+      android:paddingBottom="@dimen/margin_half_plus">
+      <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/pref_bg_tiles_zones_title"
+        android:textAppearance="?android:attr/textAppearanceMedium"
+        android:textColor="?android:attr/textColorPrimary"/>
+      <TextView
+        android:id="@+id/bg_tiles_zones_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="@dimen/margin_quarter"
+        android:text="@string/pref_bg_tiles_zones_empty"
+        android:textAppearance="?android:attr/textAppearanceSmall"
+        android:textColor="?android:attr/textColorSecondary"/>
+      <LinearLayout
+        android:id="@+id/bg_tiles_zones"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"/>
     </LinearLayout>
 
     <include layout="@layout/list_divider"/>

@@ -47,6 +47,8 @@ set(SRC
   power_management/power_manager.hpp
   power_management/power_management_schemas.cpp
   power_management/power_management_schemas.hpp
+  raster_offline_zones.cpp
+  raster_offline_zones.hpp
   raster_tile_provider.cpp
   raster_tile_provider.hpp
   road_warning_spans.hpp

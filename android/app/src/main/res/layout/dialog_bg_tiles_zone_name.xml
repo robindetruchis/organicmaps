@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Confirmation of an offline download: what it holds, the space, and the name of the new area. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical"
+  android:paddingStart="@dimen/margin_base_plus"
+  android:paddingTop="@dimen/margin_half"
+  android:paddingEnd="@dimen/margin_base_plus">
+  <TextView
+    android:id="@+id/zone_dialog_message"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textAppearance="?android:attr/textAppearanceSmall"
+    android:textColor="?android:attr/textColorSecondary"/>
+  <com.google.android.material.textfield.TextInputLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="@dimen/margin_half"
+    android:hint="@string/pref_bg_tiles_zone_name_hint">
+    <com.google.android.material.textfield.TextInputEditText
+      android:id="@+id/zone_dialog_name"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:inputType="textCapSentences"
+      android:maxLines="1"/>
+  </com.google.android.material.textfield.TextInputLayout>
+</LinearLayout>

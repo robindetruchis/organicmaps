@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <functional>
+#include <utility>
 #include <list>
 #include <mutex>
 #include <string>
@@ -19,6 +20,14 @@
 
 // Downloads XYZ raster tiles, caches encoded PNG/JPEG files under an LRU size cap,
 // and delivers RGBA8 data to the tile-background renderer.
+//
+// Two stores on disk:
+//  - the browsing cache (Params::m_cacheSubdir): tiles seen while browsing, LRU-evicted over the cap,
+//    cleared when the URL changes;
+//  - the offline store (Params::m_offlineSubdir/<SourceKey(url)>/): tiles of the areas downloaded
+//    for offline use (StartPrefetch), never evicted, one folder per tiles address, so that changing
+//    the URL keeps them. RasterOfflineZones records those areas and deletes them.
+// A tile is looked up in the offline store of the current URL, then in the cache, then downloaded.
 class RasterTileProvider
 {
 public:
@@ -28,6 +37,8 @@ public:
     std::string m_urlTemplate;
     // Sub-directory under Platform::WritableDir() used for the on-disk tile cache.
     std::string m_cacheSubdir = "bg_tiles";
+    // Sub-directory under Platform::WritableDir() of the offline store (one sub-folder per source).
+    std::string m_offlineSubdir = "bg_offline";
     // Minimum source (web-mercator) zoom to request. Tiles below it are skipped (low zooms are
     // often near-empty / look bad for this endpoint).
     int m_minZoom = 0;
@@ -69,8 +80,15 @@ public:
   void CancelTile(df::TileKey const & tileKey, dp::BackgroundMode mode);
 
   // Live-updates m_params.m_urlTemplate and m_params.m_maxCacheBytes (thread-safe). When the URL
-  // changes the on-disk cache is cleared, since cached z/x/y now map to a different source.
+  // changes the browsing cache is cleared, since cached z/x/y now map to a different source; the
+  // offline store is kept (its tiles sit in the folder of their own source).
   void Reconfigure(std::string urlTemplate, uint64_t maxCacheBytes);
+
+  // Stable short name of a tiles address: 16 hex digits of its 64-bit FNV-1a hash. Names the offline
+  // store folder of that source (std::hash is not stable across library versions).
+  static std::string SourceKey(std::string const & urlTemplate);
+  // Offline store folder of the current URL, with a trailing slash.
+  std::string GetOfflineDir() const;
 
   // Live-updates the maximum source zoom (thread-safe). The cache stays valid: z/x/y still name the
   // same source tiles. Deeper OM tiles then reuse a sub-rect of the ancestor tile at this zoom.
@@ -97,16 +115,17 @@ public:
   static SourceTile ToSourceTile(df::TileKey const & tileKey, int minZoom, int maxZoom);
 
   // ---- Offline prefetch ("download the displayed area") ----
-  // A prefetch downloads into the disk cache every source tile that intersects a mercator rect, for a
-  // zoom range, so the area renders later without network. Tiles already cached are skipped. It runs
-  // on its own background threads and never touches the renderer.
+  // A prefetch downloads into the offline store every source tile that intersects a mercator rect, for
+  // a zoom range, so the area renders later without network. Tiles already stored are skipped (unless
+  // overwritten), and tiles of the browsing cache are moved into the store instead of downloaded. It
+  // runs on its own background threads and never touches the renderer.
   enum class PrefetchState : uint8_t
   {
-    Idle = 0,       // never started
-    Running = 1,    // in progress
-    Finished = 2,   // every tile processed (some may have failed, see m_failed)
-    Cancelled = 3,  // stopped by CancelPrefetch (or a URL change)
-    CacheFull = 4,  // stopped: the next tile would exceed the cache cap (it would evict other tiles)
+    Idle = 0,         // never started
+    Running = 1,      // in progress
+    Finished = 2,     // every tile processed (some may have failed, see m_failed)
+    Cancelled = 3,    // stopped by CancelPrefetch (or a URL change)
+    StorageFull = 4,  // stopped: less than kMinFreeBytes would be left on the phone
   };
   struct PrefetchProgress
   {
@@ -116,18 +135,42 @@ public:
     uint32_t m_failed = 0;  // download or decode failures
     uint64_t m_bytes = 0;   // bytes written to the cache by this prefetch
   };
-  // Refuse areas above this tile count: they would not fit the 1000 MB cache cap anyway.
+  // Refuse areas above this tile count (several GB for most sources).
   static uint32_t constexpr kMaxPrefetchTiles = 100000;
+  // A prefetch stops before the free space of the phone drops under this.
+  static uint64_t constexpr kMinFreeBytes = 100ull * 1024 * 1024;
+
+  // Outcome of a prefetch, handed to its done callback on the prefetch thread when it ends, before
+  // GetPrefetchProgress leaves Running.
+  struct PrefetchResult
+  {
+    PrefetchState m_state = PrefetchState::Idle;
+    std::string m_sourceKey;     // SourceKey of the URL the tiles came from
+    int m_minZoom = 0;           // zoom range actually fetched (see GetPrefetchZooms)
+    int m_maxZoom = 0;
+    uint64_t m_tiles = 0;        // tiles in the area
+    uint64_t m_storedTiles = 0;  // of which in the offline store at the end
+    uint64_t m_bytes = 0;        // size of those
+  };
+  using TPrefetchDoneFn = std::function<void(PrefetchResult const & result)>;
 
   // Number of web-mercator tiles of [minZoom, maxZoom] that intersect the mercator rect.
   static uint64_t CountPrefetchTiles(m2::RectD const & mercatorRect, int minZoom, int maxZoom);
   // Those tiles, coarsest zoom first (a partial prefetch is then still useful at low zooms).
   static std::vector<SourceTile> ListPrefetchTiles(m2::RectD const & mercatorRect, int minZoom, int maxZoom);
+  // True when the tile belongs to the prefetch of [minZoom, maxZoom] over the rect.
+  static bool IsTileInArea(SourceTile const & tile, m2::RectD const & mercatorRect, int minZoom, int maxZoom);
 
-  // Starts the prefetch of [minZoom, maxZoom] (clamped to the provider zoom range) over the rect.
-  // Returns false if one is already running, no URL is set, or the tile count is 0 or above
-  // kMaxPrefetchTiles.
-  bool StartPrefetch(m2::RectD const & mercatorRect, int minZoom, int maxZoom);
+  // Zoom range a prefetch of [minZoom, maxZoom] really fetches: the renderer never asks below zoom 1
+  // or Params::m_minZoom, nor above the current maximum zoom. Empty when min > max.
+  std::pair<int, int> GetPrefetchZooms(int minZoom, int maxZoom) const;
+
+  // Starts the prefetch of [minZoom, maxZoom] (clamped by GetPrefetchZooms) over the rect into the
+  // offline store of the current URL. overwrite: download every tile again (area update). onDone is
+  // called once when it ends. Returns false if one is already running, no URL is set, or the tile
+  // count is 0 or above kMaxPrefetchTiles.
+  bool StartPrefetch(m2::RectD const & mercatorRect, int minZoom, int maxZoom, bool overwrite = false,
+                     TPrefetchDoneFn onDone = {});
   // Asks a running prefetch to stop; in-flight requests are cancelled. Does not wait.
   void CancelPrefetch();
   PrefetchProgress GetPrefetchProgress() const;
@@ -139,20 +182,30 @@ private:
   // ---- Prefetch internals ----
   enum class FetchResult
   {
-    Stored,         // downloaded and written to the cache
-    AlreadyCached,  // nothing to do
+    Stored,         // downloaded (or moved from the browsing cache) into the offline store
+    AlreadyStored,  // nothing to do
     Failed,         // HTTP error, timeout, not an image, or write failure
-    CacheFull,      // not written: it would exceed the cache cap
+    StorageFull,    // not written: the phone would keep less than kMinFreeBytes
     Cancelled,      // the prefetch was cancelled while waiting
   };
-  // Blocking download of one tile into the cache (polls the cancel flag while waiting).
-  FetchResult PrefetchOne(SourceTile const & src, std::string const & urlTemplate, uint64_t & bytesWritten);
-  // Body of the prefetch thread: waits for the cache scan, then runs the download workers.
-  void RunPrefetch(std::vector<SourceTile> tiles, std::string urlTemplate);
+  // What a prefetch thread works on.
+  struct PrefetchJob
+  {
+    std::vector<SourceTile> m_tiles;
+    std::string m_urlTemplate;
+    std::string m_offlineDir;  // destination folder, with a trailing slash
+    bool m_overwrite = false;
+    PrefetchResult m_result;   // filled with the source, zooms and tile count at the start
+    TPrefetchDoneFn m_onDone;
+  };
+  // Blocking download of one tile into the offline store (polls the cancel flag while waiting).
+  FetchResult PrefetchOne(SourceTile const & src, PrefetchJob const & job, uint64_t & bytesWritten);
+  // Body of the prefetch thread: waits for the cache scan, runs the download workers, then reports.
+  void RunPrefetch(PrefetchJob job);
   // Waits for the prefetch thread to end (it must have finished or been cancelled).
   void JoinPrefetch();
-  bool IsCached(std::string const & name);
-  bool HasRoomFor(uint64_t size);
+  // Moves a tile of the browsing cache into the offline store (no download). False if not cached.
+  bool AdoptFromCache(std::string const & name, std::string const & destPath, uint64_t & size);
 
   // Starts a non-blocking HTTP request; its completion handler decodes, caches and delivers the tile.
   void StartDownload(df::TileKey const & tileKey, dp::BackgroundMode mode, std::string const & url,
@@ -184,6 +237,8 @@ private:
   TReadyFn const m_onReady;
   TDownloadFn const m_downloadFn;
   std::string m_cacheDir;
+  std::string m_offlineRoot;  // offline store, all sources, with a trailing slash
+  std::string m_offlineDir;   // offline store of the current URL; guarded by m_activeMutex
 
   mutable std::mutex m_activeMutex;
   struct ActiveRequest
@@ -213,8 +268,8 @@ private:
   // Maximum source zoom, read on the render thread and updated by SetMaxZoom (m_params.m_maxZoom
   // only seeds it).
   std::atomic<int> m_maxZoom;
-  // Set once InitDiskCache has indexed the existing files: the prefetch waits for it so it never
-  // indexes a file twice.
+  // Set once InitDiskCache has indexed the existing files: the prefetch waits for it, so that a tile
+  // it moves out of the cache is known to the cache index.
   std::atomic<bool> m_cacheReady{false};
 
   // Prefetch state. m_prefetchMutex serializes starting and joining m_prefetchThread; the progress
