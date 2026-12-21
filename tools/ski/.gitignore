@@ -1,0 +1,4 @@
+# Local outputs of skitour_kmz.py: API answers, GPX files and the KMZ files it builds.
+skitour_cache/
+*.kmz
+__pycache__/
